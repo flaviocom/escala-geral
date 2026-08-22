@@ -204,6 +204,26 @@ apontou o engano ("não era para alterar a aba de malha"). Corrigido de verdade:
 (`Admin.tsx`) ganhou o mesmo rótulo textual "editar"/"fechar" que a Malha já tinha, sem tocar em
 `AbaMalha.tsx`. Confirmado ao vivo no navegador, nas duas telas, nos dois estados (aberto/fechado).
 
+## `npm run gate` quebrado desde a criação do fork — causa raiz mapeada (achado 22/08/2026)
+
+**Achado real, medido:** pelo menos 9 dos ~32 passos do gate falham hoje. Causa raiz de fundo: o fork
+copiou todos os ~32 scripts de portão de `escala-porteiros/scripts/` e a wiring do `gate` no
+`package.json`, mas **nunca copiou/recriou a documentação** que esses portões checam
+(`docs/PORTOES.md`, `docs/handoff/`, `docs/solicitacoes/`, `docs/CATALOGO_DE_REGRAS.md`,
+`docs/INVENTARIO_DE_FONTES.md` — todos ausentes; `docs/` deste repo tem só artefatos de build). O
+`ESTADO.md` (linha 56) afirma "gate/build limpos" em 20/08 — não bate com o estado real medido agora,
+nem batia então (a feature `AbaMensagem.tsx` do mesmo dia nunca tinha sido validada contra o portão
+`markdown-cru`, que hoje acusa 2 falsos-positivos nela — sintaxe oficial do WhatsApp `*negrito*`
+confundida com markdown vazando pro DOM).
+
+**Decisão que fica para o Flavio** (nenhuma correção era óbvia/sem risco o bastante pra fazer sozinho):
+1. `escala-geral` recebe cópia adaptada da documentação de produto do `escala-porteiros`, ou
+2. os passos de gate que checam essa documentação **saem** do `escala-geral` por não se aplicarem a
+   um template/motor genérico (ele não tem "operação" nem "handoff" próprios — quem clona é que teria).
+
+Detalhe completo (tabela dos 9 passos, causa de cada um): sessão de auditoria do método padrão-ouro,
+22/08/2026, registrada no charmway-erp (`docs/historico/SOLICITACOES/2026-08-22.md`).
+
 ## Como usar este arquivo
 
 - Item concluído sai daqui e vira registro no histórico (`DIARIO_DE_BORDO.md`, quando existir).
