@@ -2,11 +2,22 @@
 
 > **Onde o projeto está agora.** Documento vivo: sobrescrito, não acumulado.
 >
-> **Última atualização:** 20/08/2026 · **Fuso:** America/São_Paulo
+> **Última atualização:** 22/08/2026 · **Fuso:** America/São_Paulo
 >
 > **Roteador:** [`AGENTS.md`](AGENTS.md) · **Pendências:** [`BACKLOG.md`](BACKLOG.md)
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
+
+## ⚠️ 22/08/2026 — a afirmação "gate/build limpos" abaixo está DESATUALIZADA
+
+Auditoria padrão-ouro do dia (meta-portão `checar-portoes-amarrados.mjs`, novo) mediu `npm run gate`
+de verdade: **9 de ~32 passos falham**, causa raiz mapeada — o fork copiou os scripts de portão de
+`escala-porteiros/scripts/` e a *wiring* no `package.json`, mas nunca copiou/recriou a documentação
+que esses portões checam (`docs/PORTOES.md`, `docs/handoff/`, `docs/solicitacoes/`,
+`docs/CATALOGO_DE_REGRAS.md`, `docs/INVENTARIO_DE_FONTES.md` — ausentes aqui). Decisão pendente do
+Flavio: copiar/adaptar a documentação do `escala-porteiros`, ou tirar esses passos do gate por não
+se aplicarem a um motor genérico. Detalhe: [`BACKLOG.md`](BACKLOG.md), seção "`npm run gate`
+quebrado desde a criação do fork".
 
 ## Em uma frase
 
