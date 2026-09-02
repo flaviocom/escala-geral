@@ -1,0 +1,9 @@
+{
+  "_comentario": "Manifesto do pré-voo. Rode node D:/Antigravity/_padroes-globais/scripts/pre-voo.mjs . antes de iniciar tarefa. Nomes de credenciais, nunca valores.",
+  "cli": { "obrigatorios": ["node", "npm", "git"], "opcionais": ["npx", "gh"] },
+  "env": { "obrigatorias": [], "opcionais": [] },
+  "git": { "remoto": true, "autor": "Flavio Oliveira <brflaviooliveira@gmail.com>" },
+  "arquivos": ["AGENTS.md", "ESTADO.md", "BACKLOG.md"],
+  "_nota_cofre_portabilidade": "Ligado em 01/09/2026: a rota até o Cofre único e a ordem de consulta no AGENTS.md são verificadas antes de trabalhar.",
+  "cofre_portabilidade": { "bloqueia": true }
+}

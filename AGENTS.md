@@ -3,6 +3,10 @@
 > **Roteador do projeto.** Leia isto primeiro, sempre — é o que permite a qualquer IA (ou pessoa)
 > assumir a sessão sem o Flavio reexplicar nada. Regra de portabilidade entre IAs:
 > `D:\Antigravity\_padroes-globais\PORTABILIDADE_ENTRE_IAS.md`.
+>
+> **Antes de planejar, pesquisar ou construir**, consulte o **Cofre de Conhecimento** em
+> `D:\Antigravity\_padroes-globais\cofre\INDICE.md`: fonte única compartilhada entre projetos e
+> inteligências; siga as notas aplicáveis e nunca copie o vault para este repositório.
 
 ## O que é este projeto
 
