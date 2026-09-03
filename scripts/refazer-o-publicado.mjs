@@ -23,29 +23,21 @@
  *
  * Uso: node scripts/refazer-o-publicado.mjs
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { compilarModulo } from './lib/compilar-modulo.mjs'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-const require = createRequire(import.meta.url)
-const esbuild = require('esbuild')
-
-const entrada = join(RAIZ, 'node_modules', '.refazer-entrada.ts')
-const saida = join(RAIZ, 'node_modules', '.refazer.mjs')
-writeFileSync(
-  entrada,
-  [
-    "export * from '../src/dominio/malha'",
-    "export * from '../src/dominio/gerador'",
-    "export * from '../src/dominio/datas'",
-    "export * from '../src/dominio/blocos'",
-  ].join(String.fromCharCode(10)),
-  'utf8',
-)
-esbuild.buildSync({ entryPoints: [entrada], outfile: saida, format: 'esm', platform: 'node', bundle: true })
-const { construirGrade, gerar, diferencaEmDias, cotaMensalJaPublicada, pisoEntregue } = await import(pathToFileURL(saida).href)
+const { construirGrade, gerar, diferencaEmDias, cotaMensalJaPublicada, pisoEntregue } = await compilarModulo({
+  nomeFonte: 'refazer-o-publicado.ts',
+  exportacoes: [
+    "export * from './src/dominio/malha'",
+    "export * from './src/dominio/gerador'",
+    "export * from './src/dominio/datas'",
+    "export * from './src/dominio/blocos'",
+  ],
+})
 
 const cfg = JSON.parse(readFileSync(join(RAIZ, 'docs/dados/config.json'), 'utf8'))
 const pessoas = JSON.parse(readFileSync(join(RAIZ, 'docs/dados/pessoas.json'), 'utf8')).pessoas

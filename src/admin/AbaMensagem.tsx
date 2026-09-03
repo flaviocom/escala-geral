@@ -14,11 +14,13 @@ import React, { useRef } from 'react'
 import { Bold, Italic, Smile, Strikethrough } from 'lucide-react'
 import type { Configuracao } from '../dominio/tipos'
 
+// É conteúdo enviado ao WhatsApp, não texto JSX: a pré-visualização o renderiza com a sintaxe oficial.
+const MENSAGEM_WHATSAPP_VESPERA_PADRAO = 'Oi, {{nome}}! Passando para lembrar: *amanhã, {{data}}*, é o seu dia. Contamos com você! 🙂'
+
 const MODELO_PADRAO = {
   resumoSemanal:
     'Olá, {{nome}}! 👋\n\nAqui está a sua escala desta semana:\n{{dias}}\n\nQualquer imprevisto, avise com antecedência. Obrigado por servir! 🙏',
-  vespera:
-    'Oi, {{nome}}! Passando para lembrar: *amanhã, {{data}}*, é o seu dia. Contamos com você! 🙂',
+  vespera: MENSAGEM_WHATSAPP_VESPERA_PADRAO,
 }
 
 const EMOJIS_RESPEITOSOS = ['🙏', '👋', '🙂', '✅', '📅', '⏰', '💙']
@@ -95,7 +97,7 @@ const EditorDeModelo: React.FC<{
       <p className="text-xs text-gray-500 mb-2">{ajuda}</p>
 
       <div className="flex items-center gap-1 mb-1.5" role="toolbar" aria-label={`Formatação de ${rotulo}`}>
-        <button type="button" title="Negrito — *texto*" onClick={() => envolver('*')} className="p-1.5 rounded hover:bg-gray-100 text-gray-600">
+        <button type="button" title="Negrito — envolve o texto selecionado com asteriscos" onClick={() => envolver('*')} className="p-1.5 rounded hover:bg-gray-100 text-gray-600">
           <Bold size={15} />
         </button>
         <button type="button" title="Itálico — _texto_" onClick={() => envolver('_')} className="p-1.5 rounded hover:bg-gray-100 text-gray-600">

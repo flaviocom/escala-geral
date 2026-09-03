@@ -64,8 +64,12 @@ const MALHA_PREDIAL = {
 const diasEntreDatas = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000)
 function somarMeses(iso, n) {
   const [a, m, d] = iso.split('-').map(Number)
-  const dt = new Date(Date.UTC(a, m - 1 + n, d))
-  return dt.toISOString().slice(0, 10)
+  const mesesDesdeJaneiro = m - 1 + n
+  const ano = a + Math.floor(mesesDesdeJaneiro / 12)
+  const mes = ((mesesDesdeJaneiro % 12) + 12) % 12 + 1
+  // Data ISO é texto canônico; nenhuma conversão UTC pode deslocá-la conforme o fuso da máquina.
+  const ultimoDia = new Date(ano, mes, 0).getDate()
+  return `${ano}-${String(mes).padStart(2, '0')}-${String(Math.min(d, ultimoDia)).padStart(2, '0')}`
 }
 
 /** Piso global, quantas pessoas estão nele, e o índice de Jain — a mesma régua do experimento original. */

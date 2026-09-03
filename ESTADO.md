@@ -2,22 +2,30 @@
 
 > **Onde o projeto está agora.** Documento vivo: sobrescrito, não acumulado.
 >
-> **Última atualização:** 22/08/2026 · **Fuso:** America/São_Paulo
+> **Última atualização:** 02/09/2026 · **Fuso:** America/São_Paulo
 >
 > **Roteador:** [`AGENTS.md`](AGENTS.md) · **Pendências:** [`BACKLOG.md`](BACKLOG.md)
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
-## ⚠️ 22/08/2026 — a afirmação "gate/build limpos" abaixo está DESATUALIZADA
+## ✅ 02/09/2026 — gate e portabilidade corrigidos
 
-Auditoria padrão-ouro do dia (meta-portão `checar-portoes-amarrados.mjs`, novo) mediu `npm run gate`
-de verdade: **9 de ~32 passos falham**, causa raiz mapeada — o fork copiou os scripts de portão de
-`escala-porteiros/scripts/` e a *wiring* no `package.json`, mas nunca copiou/recriou a documentação
-que esses portões checam (`docs/PORTOES.md`, `docs/handoff/`, `docs/solicitacoes/`,
-`docs/CATALOGO_DE_REGRAS.md`, `docs/INVENTARIO_DE_FONTES.md` — ausentes aqui). Decisão pendente do
-Flavio: copiar/adaptar a documentação do `escala-porteiros`, ou tirar esses passos do gate por não
-se aplicarem a um motor genérico. Detalhe: [`BACKLOG.md`](BACKLOG.md), seção "`npm run gate`
-quebrado desde a criação do fork".
+O fork herdava 32 passos, incluindo handoffs e solicitações próprios da operação da Escala de
+Porteiros. Isso fazia o `npm run gate` apontar para documentos que este motor genérico nunca teve.
+O gate agora contém **26 proteções que pertencem ao Escala Geral**, descritas e conferidas em
+[`docs/PORTOES.md`](docs/PORTOES.md) e [`docs/OPERACAO.md`](docs/OPERACAO.md). A documentação de
+operação dos porteiros continua no repositório de origem; não foi copiada nem apagada.
+
+Os scripts que compilam o domínio em Node também deixaram de gravar entradas dentro de
+`node_modules`. Eles compilam em memória, ancorados na raiz do projeto: funciona com npm, pnpm,
+junction e cache externo. A prova cobriu contagem, auditoria, tempo e build. A auditoria adversarial
+executou 21 ataques, com zero achados; os 26 portões, typecheck, 432 testes e build foram rodados
+novamente nesta revisão.
+
+`npm run refazer` continua fora do gate por escolha documentada: os 83 turnos de divergência são da
+escala de demonstração publicada, gerada por versão anterior do algoritmo. Não se reescreve escala
+real publicada para calar um verificador. O comando permanece como alerta histórico para uma futura
+decisão explícita de migração, não como garantia do motor atual.
 
 ## Em uma frase
 

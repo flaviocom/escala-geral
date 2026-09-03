@@ -8,20 +8,16 @@
  *
  * Uso: node scripts/medir-tempo-de-geracao.mjs [quantas-versoes]
  */
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { compilarModulo } from './lib/compilar-modulo.mjs'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-const require = createRequire(import.meta.url)
-const esbuild = require('esbuild')
-
-const entrada = join(RAIZ, 'node_modules', '.medir-entrada.ts')
-const saida = join(RAIZ, 'node_modules', '.medir.mjs')
-writeFileSync(entrada, ['datas', 'malha', 'gerador'].map((m) => `export * from '../src/dominio/${m}'`).join('\n'), 'utf8')
-esbuild.buildSync({ entryPoints: [entrada], outfile: saida, format: 'esm', platform: 'node', bundle: true })
-const D = await import(pathToFileURL(saida).href)
+const D = await compilarModulo({
+  nomeFonte: 'medir-tempo-de-geracao.ts',
+  exportacoes: ['datas', 'malha', 'gerador'].map((m) => `export * from './src/dominio/${m}'`),
+})
 
 const config = JSON.parse(readFileSync(join(RAIZ, 'public/dados/config.json'), 'utf8'))
 const pessoas = JSON.parse(readFileSync(join(RAIZ, 'public/dados/pessoas.json'), 'utf8')).pessoas

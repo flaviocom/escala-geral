@@ -75,6 +75,7 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
           <div key={i} className="border border-gray-200 rounded-xl overflow-hidden">
             <button
               type="button"
+              title={aberta === i ? `Fechar edição do evento ${i + 1}` : `Editar evento ${i + 1}`}
               onClick={() => setAberta(aberta === i ? null : i)}
               className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-gray-50"
             >
@@ -181,6 +182,7 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
                         <button
                           key={t}
                           type="button"
+                          title={`${ligado ? 'Remover' : 'Incluir'} turno ${t} deste evento`}
                           onClick={() =>
                             mudarRegra(i, (x) => ({
                               ...x,
@@ -261,6 +263,7 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
                 <div className="col-span-2">
                   <button
                     type="button"
+                    title={`Remover evento ${i + 1} da malha`}
                     onClick={() => remover(i)}
                     className="inline-flex items-center gap-1.5 text-xs text-red-600 hover:text-red-700 font-medium"
                   >
@@ -275,6 +278,7 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
 
       <button
         type="button"
+        title="Adicionar evento à malha"
         onClick={acrescentar}
         className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-xl text-sm font-medium hover:bg-indigo-100"
       >

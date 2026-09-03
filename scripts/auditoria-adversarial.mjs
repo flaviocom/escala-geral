@@ -16,31 +16,24 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
+import { compilarModulo } from './lib/compilar-modulo.mjs'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
-const esbuild = require('esbuild')
-
 // Compila o domínio para atacá-lo com o MESMO código que roda em produção.
-const entrada = join(RAIZ, 'node_modules', '.auditoria-entrada.ts')
-const saida = join(RAIZ, 'node_modules', '.auditoria.mjs')
-require('node:fs').writeFileSync(
-  entrada,
-  [
+const D = await compilarModulo({
+  nomeFonte: 'auditoria-adversarial.ts',
+  exportacoes: [
     ...['datas', 'malha', 'regras', 'validacao', 'gerador'].map(
-      (m) => `export * from '../src/dominio/${m}'`,
+      (m) => `export * from './src/dominio/${m}'`,
     ),
     // A ponte para a interface entra no pacote atacado: foi lá que nasceu o defeito de
     // 04/08/2026 — uma regra do domínio ("nunca apagar quem saiu") violada três camadas
     // acima, na tela, onde nenhum teste de domínio alcançava.
-    "export { BROTHERS, definirPessoas } from '../src/types/scheduler'",
-  ].join('\n'),
-  'utf8',
-)
-esbuild.buildSync({ entryPoints: [entrada], outfile: saida, format: 'esm', platform: 'node', bundle: true })
-const D = await import(pathToFileURL(saida).href)
+    "export { BROTHERS, definirPessoas } from './src/types/scheduler'",
+  ],
+})
 
 const achados = []
 const ok = []
@@ -74,6 +67,7 @@ const CONFIG_TESTE = {
   versao: 1,
   capacidadePadrao: 3,
   malhaPadrao: { regras: [] },
+  eventosSemEscala: [],
   santaCeia: [],
   identidade: { titulo: 'auditoria', subtitulo: 'auditoria' },
 }
@@ -426,7 +420,11 @@ conferir(F5, 'o portão de denominação reprova TODOS os termos, em TODAS as ex
 */
 conferir(F5, 'a isenção do portão de denominação (prosa em constante solta) continua vazia?', () => {
   const fs = require('node:fs')
-  const RE = /^\s*(?:export\s+)?(?:const|let|var)\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(["'`])([^"'`]*[a-zà-ÿ]+\s+[a-zà-ÿ]+[^"'`]*)\1/gm
+  const RE = /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(["'`])([^"'`]*[a-zà-ÿ]+\s+[a-zà-ÿ]+[^"'`]*)\2/gm
+  // Mensagem do WhatsApp não é JSX: sua sintaxe (por exemplo, *negrito*) é deliberadamente
+  // encaminhada ao WhatsApp e renderizada pela pré-visualização. Exigir o prefixo torna a exceção
+  // explícita e impede que uma constante de texto de tela comum desapareça desta auditoria.
+  const EXTERNAS_PERMITIDAS = /^MENSAGEM_WHATSAPP_[A-Z0-9_]+$/
   const encontrados = []
   const varrer = (dir) => {
     for (const nome of fs.readdirSync(dir)) {
@@ -434,7 +432,7 @@ conferir(F5, 'a isenção do portão de denominação (prosa em constante solta)
       if (fs.statSync(caminho).isDirectory()) { varrer(caminho); continue }
       if (!/\.tsx?$/.test(nome) || /\.test\.tsx?$/.test(nome)) continue
       for (const m of fs.readFileSync(caminho, 'utf8').matchAll(RE)) {
-        encontrados.push(`${nome}: "${m[2].slice(0, 40)}"`)
+        if (!EXTERNAS_PERMITIDAS.test(m[1])) encontrados.push(`${nome}: "${m[3].slice(0, 40)}"`)
       }
     }
   }

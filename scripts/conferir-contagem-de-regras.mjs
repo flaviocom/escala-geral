@@ -16,21 +16,17 @@
  *
  * Uso: node scripts/conferir-contagem-de-regras.mjs
  */
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, dirname, relative, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { compilarModulo } from './lib/compilar-modulo.mjs'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-const require = createRequire(import.meta.url)
-const esbuild = require('esbuild')
-
 // O catálogo REAL, compilado do mesmo código que roda em produção — não relido por regex.
-const entrada = join(RAIZ, 'node_modules', '.contagem-entrada.ts')
-const saida = join(RAIZ, 'node_modules', '.contagem.mjs')
-writeFileSync(entrada, "export * from '../src/dominio/regras'\n", 'utf8')
-esbuild.buildSync({ entryPoints: [entrada], outfile: saida, format: 'esm', platform: 'node', bundle: true })
-const { CATALOGO } = await import(pathToFileURL(saida).href)
+const { CATALOGO } = await compilarModulo({
+  nomeFonte: 'contagem-de-regras.ts',
+  exportacoes: ["export * from './src/dominio/regras'"],
+})
 
 const DURAS = CATALOGO.filter((r) => r.familia === 'DURA').length
 const QUALIDADE = CATALOGO.filter((r) => r.familia === 'QUALIDADE').length
