@@ -4,6 +4,7 @@ import './index.css'
 import App from './App.tsx'
 import { carregarDados, paraShifts, type DadosPublicados } from './dados/carregar'
 import { Admin } from './admin/Admin'
+import { Produto } from './produto/Produto'
 
 /**
  * Os dados são carregados ANTES de montar a tela.
@@ -103,7 +104,26 @@ function ehAdmin(): boolean {
   return location.hash.replace(/^#/, '').replace(/^\//, '') === 'admin'
 }
 
-carregarDados()
+/**
+ * Duas casas, uma construção só (SOL-20261229-83): no GitHub Pages o site antigo segue IGUAL — os
+ * mesmos três arquivos e o mesmo `#/admin` com token (migração preservadora: nenhum link quebra).
+ * Servido pelo servidor do produto (qualquer outro endereço), abre o produto com várias
+ * organizações, demonstração e painel. Na máquina local (localhost/127.0.0.1) vale o modo antigo,
+ * que é o que os portões do `gate` abrem; `?produto=1` abre o produto localmente.
+ */
+const parametros = new URLSearchParams(location.search)
+const local = ['localhost', '127.0.0.1'].includes(location.hostname)
+const ehPages = !parametros.has('produto') && (location.hostname.endsWith('github.io') || local)
+
+if (!ehPages) {
+  raiz.render(
+    <StrictMode>
+      <Rede>
+        <Produto />
+      </Rede>
+    </StrictMode>,
+  )
+} else carregarDados()
   .then((dados: DadosPublicados) => {
     /*
       🔴 O TÍTULO DA ABA TAMBÉM É CONFIGURAÇÃO — achado da auditoria externa, 05/08/2026.

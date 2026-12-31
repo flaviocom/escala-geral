@@ -1,0 +1,40 @@
+# Testes em todo pull request (SOL-20261229-83). Antes só existia `publicar.yml`, que não testava nada.
+name: testes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pillow==10.4.0
+      - run: npm ci
+      - name: Segredos
+        run: npm run segredos
+      - name: Tipos
+        run: npm run typecheck
+      - name: Testes do site e do motor
+        run: npm run test
+      - name: Testes do servidor (organizações, login, mensagens, agendador, trava de envio)
+        run: npm run servidor:teste
+      - name: Produto genérico (sem nome de cliente no código)
+        run: npm run generico
+      - name: Construção
+        run: npm run build

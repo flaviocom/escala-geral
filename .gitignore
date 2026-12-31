@@ -37,3 +37,6 @@ node_modules/.selo-do-gate
 # artefato de execução, não código; a VPS de verdade nem usa este repositório (recebe por cópia).
 __pycache__/
 *.pyc
+
+# Dados do servidor do produto (SOL-20261229-83): ficam na VPS, nunca no repositório.
+servidor/dados/

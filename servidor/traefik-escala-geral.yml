@@ -1,0 +1,16 @@
+# escala-geral (SOL-20261229-83): o serviço roda no host (systemd escala-geral) e só escuta na ponte
+# interna do Docker; o Traefik entrega HTTPS com o certificado Let's Encrypt.
+http:
+  routers:
+    escala-geral:
+      rule: "Host(`escalas.charmway.com.br`)"
+      entryPoints: ["websecure"]
+      service: escala-geral
+      tls:
+        certResolver: letsencryptresolver
+  services:
+    escala-geral:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://172.19.0.1:18790"
