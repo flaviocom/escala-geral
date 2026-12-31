@@ -11,7 +11,8 @@ simuladas**. O botão **Reiniciar dados** volta tudo ao início.
 
 ## Entrar
 
-1. Acesse **Painel** e digite o número do WhatsApp com DDD.
+1. Acesse **Painel** e digite o número do WhatsApp com DDD. Qualquer número pode entrar: o código
+   chega no próprio WhatsApp e, na primeira vez, você cria a sua organização.
 2. Digite o código de 6 dígitos que chegou. Ele vale por 5 minutos.
 3. A sessão vale 30 dias naquele aparelho. Para encerrar antes, use **Sair**.
 
@@ -51,13 +52,23 @@ dias de envio, no caso do resumo semanal), além do **Objetivo e tom**.
 
 - **Sugerir texto** escreve uma mensagem a partir do objetivo. Revise o texto antes de salvar.
 - **Ver prévia** mostra a mensagem preenchida com pessoas e turnos reais da escala.
-- **Testar no meu WhatsApp** envia uma única mensagem de teste para você.
+- **Enviar teste** manda uma única mensagem de teste, de verdade, para você ou para a pessoa do
+  cadastro escolhida ao lado. Só recebe quem está no cadastro desta organização.
 - Cada alteração de texto guarda a versão anterior.
 
 ## Agenda, envios e imagem do mês
 
 - **Agenda e envios:** mostra os próximos envios dos 14 dias seguintes e o histórico, com o estado
-  de cada mensagem (simulado, bloqueado pela trava ou enviado). **Simular** mostra o que sairia
-  num dia e numa hora escolhidos.
+  de cada mensagem (simulado, não saiu ou enviado). **Simular** mostra o que sairia num dia e numa
+  hora escolhidos. O quadro do alto mostra quantas mensagens a organização já usou do limite de
+  300 por dia.
+
+## Quem recebe as mensagens
+
+As mensagens saem de verdade para as pessoas ativas do cadastro, para os administradores e para o
+grupo cadastrado na escala. Número fora do cadastro não recebe. Nada automático sai entre 22h e
+6h. Cada mensagem traz no rodapé um link para a pessoa deixar de receber (ou voltar a receber);
+quem pediu para sair aparece no cadastro como "pediu para não receber". Regras completas:
+[Envio real e acesso aberto](ENVIO_REAL.md).
 - **Imagem do mês:** mostra a imagem que vai ao grupo no último dia do mês às 18h. A prévia chega
   aos administradores na véspera. Use **Cancelar envio deste mês** para impedir o envio.

@@ -2,7 +2,8 @@
 
 > Cadeia: [`AGENTS.md`](../../AGENTS.md) → [`ESTADO.md`](../../ESTADO.md) → **você está aqui**.
 > Vizinhos: [Implantação e operação](IMPLANTACAO.md) · [Guia de uso](GUIA_DE_USO.md) ·
-> [Matriz de melhorias](MATRIZ_DE_MELHORIAS.md). Entrega da SOL-20261229-83 (31/12/2026).
+> [Matriz de melhorias](MATRIZ_DE_MELHORIAS.md) · [Envio real e acesso aberto](ENVIO_REAL.md).
+> Entrega da SOL-20261229-83 (31/12/2026); envio real liberado pela SOL-20261231-64.
 
 ## Em uma frase
 
@@ -23,7 +24,7 @@ servidor/escala_geral.py ── rotas e conferência de origem
    ├── mensagens.py  modelos com variáveis (origem: porteiros), tipo mensal, horário exato
    ├── motor_modelo.py sugestão por objetivo (LiteLLM da VPS) ou por regras, sem motor
    ├── imagem.py     PNG 1080 px do mês (Pillow)
-   ├── envio.py      ÚNICA saída de mensagens, com a trava de destino
+   ├── envio.py      ÚNICA saída de mensagens: cadastro, opt-out, limite diário, silêncio
    ├── modelos.py    modelos prontos de escala
    └── semente.py    demonstração e migração preservadora
 ```
@@ -59,12 +60,15 @@ demonstração, cujos telefones são fictícios.
 3. **Publicação.** Grava em `publicado/`, numera a versão em `versoes/` (nada é apagado), calcula
    quem teve o turno alterado e deixa o aviso pendente.
 
-## Trava de envio (`envio.py`)
+## Saída de mensagens (`envio.py`)
 
-Decisão por ordem: demonstração → `simulado`. Modo diferente de `real` → `simulado`. Destino fora
-de `ESCALA_GERAL_DESTINOS_PERMITIDOS` → `bloqueado`; grupo do WhatsApp nunca casa. Só então a
-Evolution entra, com conferência do número remetente. Lista vazia em modo real não envia nada:
-a falha é fechada. Na implantação de 31/12/2026, a única saída liberada é o número do dono.
+Decisão por ordem: demonstração → `simulado`. Modo diferente de `real` → `simulado`. Destino que
+não está no cadastro da própria organização (pessoa ativa, administrador ou grupo de uma escala
+dela; `Armazem.motivo_destino`) → `bloqueado`. O código de acesso vai só ao número que o pediu.
+Depois vêm o opt-out, o silêncio das 22h às 6h e o limite diário por organização. Só então a
+Evolution entra, com conferência do número remetente. Sem a conferência de cadastro nada sai.
+A lista branca de telefones e o redirecionamento ao dono foram removidos pela DEC-20261231-08
+(SOL-20261231-64). Detalhe e salvaguardas: [Envio real e acesso aberto](ENVIO_REAL.md).
 
 ## Agendador (`agendador.py`)
 

@@ -134,6 +134,7 @@ class Agendador:
     def __init__(self, armazem, saida, link_base=""):
         self.a, self.saida, self.link_base = armazem, saida, link_base.rstrip("/")
         self.p_registro = os.path.join(armazem.raiz, "registro-agendador.json")
+        self.agora = None
 
     def link(self, org, esc):
         return f"{self.link_base}/#/e/{org}/{esc}" if self.link_base else ""
@@ -143,6 +144,7 @@ class Agendador:
 
     def executar(self, agora_utc=None, so_org=None, so_escala=None, ensaio=False):
         agora_utc = agora_utc or dt.datetime.now(dt.timezone.utc)
+        self.agora = agora_utc
         registro = {} if ensaio else (arm.ler_json(self.p_registro, {}) or {})
         relatorio = []
         for oid in self.a.ids_orgs():
@@ -164,7 +166,8 @@ class Agendador:
         if self._ja(registro, chave):
             return None
         r = self.saida.enviar(org["id"], tipo, destino, texto, demo=bool(org.get("demo")) or ensaio,
-                              imagem_b64=imagem_b64, escala_id=esc, chave=chave)
+                              imagem_b64=imagem_b64, escala_id=esc, chave=chave, fuso=org.get("fuso"),
+                              agora=self.agora)
         if ensaio:
             r["motivo"] = "ensaio do agendador"
         else:
@@ -176,6 +179,9 @@ class Agendador:
         blocos = self.a.publicado(org["id"], eid, "blocos.json") or {}
         por_data = turnos_por_data(blocos)
         if not por_data:
+            return []
+        if not hora_permitida(local):
+            # Silêncio das 22h às 6h: nada automático é tentado, nem gravado como já enviado.
             return []
         titulo = esc.get("nome") or eid
         saidas = []
@@ -328,7 +334,7 @@ def principal():
     import escala_geral
     amb = escala_geral.ambiente_do_servidor()
     a = arm.Armazem(amb["ESCALA_GERAL_DADOS"])
-    saida = envio.Saida(os.path.join(a.raiz, "saida.jsonl"), amb)
+    saida = envio.Saida(os.path.join(a.raiz, "saida.jsonl"), amb, autorizador=a.motivo_destino)
     rel = Agendador(a, saida, amb.get("ESCALA_GERAL_ORIGEM", "")).executar()
     print(json.dumps({"em": arm.agora_iso(), "mensagens": len(rel),
                       "estados": {e: sum(1 for r in rel if r["estado"] == e) for e in {r["estado"] for r in rel}}},

@@ -215,6 +215,9 @@ def lembrete_alteracao_padrao(pacote="neutro", lembretes_existentes=()):
     return {**base, "id": identificador}
 
 
+HORA_MINIMA_LEMBRETE, HORA_MAXIMA_LEMBRETE = "06:00", "21:30"
+
+
 def _hora_valida(hora):
     return isinstance(hora, str) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", hora)
 
@@ -241,6 +244,10 @@ def erros_do_lembrete(lembrete):
         erros.append("antecedência deve ficar entre 0 e 14 dias")
     if not _hora_valida(lembrete.get("hora")):
         erros.append("horário inválido (use HH:MM)")
+    elif not HORA_MINIMA_LEMBRETE <= lembrete["hora"] <= HORA_MAXIMA_LEMBRETE and cobertura != "alteracao":
+        # Silêncio das 22h às 6h (SOL-20261231-64). A margem até 21:30 existe porque o cron roda a cada
+        # 2 minutos: um lembrete às 21:59 só seria visto às 22:00, já no silêncio, e nunca sairia.
+        erros.append(f"horário entre {HORA_MINIMA_LEMBRETE} e {HORA_MAXIMA_LEMBRETE} (das 22h às 6h nada automático é enviado)")
     modelo = lembrete.get("modelo")
     if not isinstance(modelo, dict):
         erros.append("modelo ausente")

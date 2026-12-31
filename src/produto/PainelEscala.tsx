@@ -10,7 +10,7 @@ import { definirEscopoRascunho } from '../admin/rascunho'
 import { completarConfig, retratoPublicado, type DadosPublicados } from '../dados/carregar'
 import type { Bloco, Pessoa } from '../dominio/tipos'
 import { hojeSaoPaulo, mesDe, somarDias, type DataISO } from '../dominio/datas'
-import { api, quandoBR, ROTULO_ESTADO, type Catalogo, type Escala, type Lembrete, type RegistroSaida } from './api'
+import { api, quandoBR, ROTULO_ESTADO, type Catalogo, type Escala, type Lembrete, type PessoaCadastro, type RegistroSaida } from './api'
 import { Botao, Cartao, Erro, ir, mensagemDeErro } from './Produto'
 
 type Aba = 'montar' | 'mensagens' | 'agenda' | 'imagem'
@@ -98,7 +98,10 @@ const Mensagens: React.FC<{ org: string; escala: string; det: Detalhe; aoSalvar:
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
+  const [cadastro, setCadastro] = useState<PessoaCadastro[]>([])
+  const [destinoTeste, setDestinoTeste] = useState('')
   useEffect(() => { api<Catalogo>('GET', '/api/modelos').then(setCatalogo).catch(() => null) }, [])
+  useEffect(() => { api<{ pessoas: PessoaCadastro[] }>('GET', `/api/orgs/${org}/cadastro`).then((c) => setCadastro(c.pessoas.filter((p) => p.telefone && p.ativo))).catch(() => null) }, [org])
   const lem = lembretes[sel]
   const original = det.escala.lembretes.find((l) => l.id === lem?.id)
 
@@ -134,8 +137,9 @@ const Mensagens: React.FC<{ org: string; escala: string; det: Detalhe; aoSalvar:
   const testar = async () => {
     setOcupado('testar'); setErro(null)
     try {
-      const r = await api<{ envio: RegistroSaida }>('POST', `/api/orgs/${org}/escalas/${escala}/testar-envio`, { lembrete: lem.id })
-      setAviso(`Teste para o seu WhatsApp: ${ROTULO_ESTADO[r.envio.estado]}${r.envio.motivo ? ` (${r.envio.motivo})` : ''}.`)
+      const r = await api<{ envio: RegistroSaida }>('POST', `/api/orgs/${org}/escalas/${escala}/testar-envio`, destinoTeste ? { lembrete: lem.id, pessoa: destinoTeste } : { lembrete: lem.id })
+      const quem = destinoTeste ? cadastro.find((p) => p.id === destinoTeste)?.nome ?? 'a pessoa' : 'o seu WhatsApp'
+      setAviso(`Teste para ${quem}: ${ROTULO_ESTADO[r.envio.estado]}${r.envio.motivo ? ` (${r.envio.motivo})` : ''}.`)
     } catch (e) { setErro(mensagemDeErro(e)) } finally { setOcupado(null) }
   }
   const usarModelo = (id: string) => catalogo && mudar({ modelo: { ...lem.modelo, texto: catalogo.mensagens[id].texto, padrao: id } })
@@ -158,7 +162,11 @@ const Mensagens: React.FC<{ org: string; escala: string; det: Detalhe; aoSalvar:
       <div className="space-y-4">
         <Cartao titulo={lem.nome} subtitulo={COBERTURA[lem.cobertura]} acao={
           <div className="flex flex-wrap gap-2">
-            <Botao tom="secundario" title="Manda UMA mensagem de teste para o seu próprio WhatsApp (a trava de destino continua valendo)" onClick={testar} disabled={!!ocupado}><Send className="h-4 w-4" /> Testar no meu WhatsApp</Botao>
+            <select value={destinoTeste} onChange={(e) => setDestinoTeste(e.target.value)} title="Quem recebe o teste: você ou uma pessoa do cadastro desta organização (com WhatsApp)" className="rounded-xl border border-slate-300 px-2 py-1.5 text-sm">
+              <option value="">Para o meu WhatsApp</option>
+              {cadastro.map((p) => <option key={p.id} value={p.id} disabled={p.naoRecebe}>{p.nome}{p.naoRecebe ? ' (pediu para não receber)' : ''}</option>)}
+            </select>
+            <Botao tom="secundario" title="Manda UMA mensagem de teste de verdade para quem foi escolhido ao lado" onClick={testar} disabled={!!ocupado}>{ocupado === 'testar' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />} Enviar teste</Botao>
             <Botao title="Grava todos os lembretes desta escala" onClick={salvar} disabled={!!ocupado}>{ocupado === 'salvar' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar</Botao>
           </div>}>
           <div className="grid gap-3 sm:grid-cols-4">
@@ -231,7 +239,7 @@ interface AgendaResp {
   proximos: { quando: string; lembrete: string; tipo: string; pessoas?: number; mes?: string; cancelado?: boolean }[]
   enviados: RegistroSaida[]
   pendencias: { pessoa: string; entrou: number; saiu: number; desde: number }[]
-  trava: { modo: string; permitidos: string[] }
+  envio: { modo: string; demo: boolean; limiteDiario: number; usadasHoje: number }
 }
 
 const Agenda: React.FC<{ org: string; escala: string; det: Detalhe }> = ({ org, escala }) => {
@@ -249,8 +257,17 @@ const Agenda: React.FC<{ org: string; escala: string; det: Detalhe }> = ({ org, 
     <div className="space-y-4">
       <Erro texto={erro} />
       {ag && (
-        <div className={`rounded-xl border p-3 text-sm ${ag.trava.modo === 'real' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>
-          🔒 Trava de envio: <strong>{ag.trava.modo === 'real' ? `envio real só para ${ag.trava.permitidos.join(', ') || 'ninguém'}` : 'tudo simulado'}</strong>. Destinos fora da lista ficam registrados como bloqueados.
+        <div className={`rounded-xl border p-3 text-sm ${ag.envio.modo === 'real' ? 'border-green-200 bg-green-50 text-green-900' : 'border-slate-200 bg-white text-slate-700'}`}
+          title="Regras de envio desta organização">
+          {ag.envio.modo === 'real' ? (
+            <>
+              📤 <strong>Envio real ligado.</strong> As mensagens vão de verdade para as pessoas cadastradas nesta organização e para o grupo da escala; número fora do cadastro não recebe.
+              Hoje: <strong>{ag.envio.usadasHoje} de {ag.envio.limiteDiario}</strong> mensagens do limite diário{ag.envio.usadasHoje >= ag.envio.limiteDiario ? ' — limite atingido: o resto do dia fica registrado como bloqueado' : ''}.
+              Nada automático sai entre 22h e 6h; cada pessoa pode pedir para não receber pelo link no rodapé.
+            </>
+          ) : (
+            <>🧪 <strong>{ag.envio.demo ? 'Demonstração' : 'Envio real desligado neste servidor'}:</strong> nenhuma mensagem sai; todas ficam registradas como simuladas.</>
+          )}
         </div>
       )}
       <Cartao titulo="Simular agendador" subtitulo="Escolha um dia e hora: mostra o que sairia naquele momento, sem enviar nada.">

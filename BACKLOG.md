@@ -9,6 +9,18 @@
 
 ---
 
+## P-ENVIO — envio real liberado (SOL-20261231-64, 31/12/2026)
+
+| # | Item | Estado |
+|---|---|---|
+| E1 | Login aberto a qualquer número, com limites por número, origem e servidor | ✅ 31/12 |
+| E2 | Envio real a quem está no cadastro da organização; lista branca e redirecionamento removidos | ✅ 31/12 |
+| E3 | Limite diário por organização, opt-out com volta, silêncio 22h–6h, `autorizacao` e `id` no registro | ✅ 31/12 |
+| E4 | Agendador do cron lendo a pasta de dados certa | ✅ 31/12 |
+| E5 | VPS dedicada ao escala-geral | ⏳ SOL-20261231-69 — quando o Flavio decidir vender em escala |
+
+Regras: [`docs/produto/ENVIO_REAL.md`](docs/produto/ENVIO_REAL.md).
+
 ## P0 — Decisões do dono 👤
 
 ### P0.1 — Onboarding sem credencial do GitHub para o comprador

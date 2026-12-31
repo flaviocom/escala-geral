@@ -43,14 +43,15 @@ PORTEIROS_FIXO = {
 class ClienteFalso:
     def __init__(self):
         self.enviados = []
+        self.ident = "ID-FALSO"
 
     def enviar_texto(self, tel, texto):
         self.enviados.append(("texto", tel, texto))
-        return {"resultado": "enviado", "http": 201}
+        return {"resultado": "enviado", "http": 201, "id": self.ident}
 
     def enviar_imagem(self, tel, png, legenda):
         self.enviados.append(("imagem", tel, legenda))
-        return {"resultado": "enviado", "http": 201}
+        return {"resultado": "enviado", "http": 201, "id": self.ident}
 
 
 def utc(ano, mes, dia, h, m=0, fuso=SP):
@@ -67,7 +68,8 @@ class Base(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def saida(self, **amb):
-        return envio.Saida(os.path.join(self.dir, "saida.jsonl"), amb, cliente_fabrica=lambda: self.falso)
+        return envio.Saida(os.path.join(self.dir, "saida.jsonl"), amb, cliente_fabrica=lambda: self.falso,
+                           autorizador=self.a.motivo_destino)
 
     def org_com_escala(self, oid="org-a", tel="5511911110001", modelo="plantao-24h", nomes=("Ana Lima", "Beto Reis", "Caio Luz")):
         self.a.criar_org(f"Organização {oid}", "outro", "America/Sao_Paulo", tel, org_id=oid)
@@ -85,39 +87,166 @@ class Base(unittest.TestCase):
         return oid, ids
 
 
-class TestTravaDeEnvio(Base):
+class TestEnvioPeloCadastro(Base):
+    """DEC-20261231-08: sem lista branca. Recebe quem está cadastrado NA organização da mensagem."""
+
+    DIA = utc(2027, 1, 4, 10, 0)  # segunda, 10h em São Paulo — fora do silêncio
+
+    def real(self, **amb):
+        return self.saida(ESCALA_GERAL_ENVIO="real", **amb)
+
     def test_padrao_e_simulado_e_nada_sai(self):
         r = self.saida().enviar("o", "vespera", "5511922220000", "oi")
         self.assertEqual(r["estado"], "simulado")
         self.assertEqual(self.falso.enviados, [])
 
-    def test_real_bloqueia_terceiro_e_libera_so_o_dono(self):
-        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614")
-        self.assertEqual(s.enviar("o", "vespera", "5511922220000", "oi")["estado"], "bloqueado")
-        self.assertEqual(s.enviar("o", "mensal", "120363000000000009@g.us", "oi")["estado"], "bloqueado")
-        self.assertEqual(s.enviar("o", "vespera", DONO, "oi")["estado"], "enviado")
-        self.assertEqual([e[1] for e in self.falso.enviados], [DONO])
+    def test_pessoa_cadastrada_recebe_teste_efetivacao_e_lembrete(self):
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        for tipo in ("teste", "alteracao", "turno"):
+            r = s.enviar(oid, tipo, "5511922220001", "oi", escala_id="plantao", agora=self.DIA)
+            self.assertEqual((r["estado"], r["autorizacao"]), ("enviado", "pessoa cadastrada na organização"), tipo)
+        self.assertEqual([e[1] for e in self.falso.enviados], ["5511922220001"] * 3)
 
-    def test_real_sem_lista_falha_fechada(self):
-        s = self.saida(ESCALA_GERAL_ENVIO="real")
-        self.assertEqual(s.enviar("o", "codigo", DONO, "oi")["estado"], "bloqueado")
+    def test_qualquer_numero_cadastrado_recebe_sem_lista(self):
+        oid, _ = self.org_com_escala()
+        cad = self.a.cadastro(oid)["pessoas"]
+        cad.append({"nome": "Nova Pessoa", "telefone": "21 98765-4321", "escalas": ["plantao"]})
+        self.a.gravar_cadastro(oid, cad)
+        r = self.real().enviar(oid, "teste", "5521987654321", "oi", agora=self.DIA)
+        self.assertEqual(r["estado"], "enviado")
+        self.assertFalse(r.get("redirecionado"))
+
+    def test_grupo_cadastrado_recebe_e_outro_grupo_nao(self):
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        r = s.enviar(oid, "mensal", "120363000000000009@g.us", "oi", escala_id="plantao", agora=self.DIA)
+        self.assertEqual((r["estado"], r["autorizacao"]), ("enviado", "grupo cadastrado na escala"))
+        self.assertEqual(s.enviar(oid, "mensal", "120363999999999999@g.us", "oi", agora=self.DIA)["estado"], "bloqueado")
+        self.assertNotIn("Não quer mais receber", self.falso.enviados[0][2])  # grupo não leva rodapé
+
+    def test_destino_nao_cadastrado_ou_de_outra_org_nao_recebe(self):
+        oid, _ = self.org_com_escala("org-a", "5511911110001")
+        self.org_com_escala("org-b", "5511911110002", nomes=("Duda Sol",))
+        cad_b = self.a.cadastro("org-b")["pessoas"]
+        cad_b[0]["telefone"] = "5511955550000"
+        self.a.gravar_cadastro("org-b", cad_b)
+        s = self.real()
+        self.assertEqual(s.enviar("org-a", "turno", "5511977776666", "oi", agora=self.DIA)["motivo"],
+                         "destino não cadastrado nesta organização")
+        self.assertEqual(s.enviar("org-a", "turno", "5511955550000", "oi", agora=self.DIA)["estado"], "bloqueado")
+        self.assertEqual(s.enviar("org-b", "turno", "5511955550000", "oi", agora=self.DIA)["estado"], "enviado")
+        self.assertEqual(s.enviar("nao-existe", "turno", "5511955550000", "oi", agora=self.DIA)["estado"], "bloqueado")
+        self.assertEqual([e[1] for e in self.falso.enviados], ["5511955550000"])
+
+    def test_2614_sem_cadastro_e_tratado_como_qualquer_numero(self):
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        self.assertEqual(s.enviar(oid, "turno", DONO, "oi", agora=self.DIA)["estado"], "bloqueado")
+        self.assertEqual(self.falso.enviados, [])
+        cad = self.a.cadastro(oid)["pessoas"] + [{"nome": "Dono Comum", "telefone": DONO, "escalas": ["plantao"]}]
+        self.a.gravar_cadastro(oid, cad)
+        r = s.enviar(oid, "teste", DONO, "oi", agora=self.DIA)
+        self.assertEqual((r["estado"], r["autorizacao"]), ("enviado", "pessoa cadastrada na organização"))
+
+    def test_pessoa_inativa_nao_recebe(self):
+        oid, _ = self.org_com_escala()
+        cad = self.a.cadastro(oid)["pessoas"]
+        cad[0]["ativo"] = False
+        self.a.gravar_cadastro(oid, cad)
+        self.assertEqual(self.real().enviar(oid, "turno", cad[0]["telefone"], "oi", agora=self.DIA)["estado"], "bloqueado")
+
+    def test_sem_autorizador_falha_fechada(self):
+        s = envio.Saida(os.path.join(self.dir, "saida.jsonl"), {"ESCALA_GERAL_ENVIO": "real"},
+                        cliente_fabrica=lambda: self.falso)
+        self.assertEqual(s.enviar("o", "turno", DONO, "oi", agora=self.DIA)["estado"], "bloqueado")
         self.assertEqual(self.falso.enviados, [])
 
-    def test_redirecionar_vai_ao_dono_com_aviso(self):
-        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614", ESCALA_GERAL_REDIRECIONAR="1")
-        r = s.enviar("o", "vespera", "5511922220000", "oi")
-        self.assertTrue(r["redirecionado"])
-        self.assertEqual(self.falso.enviados[0][1], "2614")
-        self.assertIn("TESTE", self.falso.enviados[0][2])
+    def test_codigo_vai_ao_proprio_numero(self):
+        r = self.real().enviar("acesso", "codigo", "5511977776666", "Código 123456", texto_registro="Código (******)")
+        self.assertEqual((r["estado"], r["autorizacao"]), ("enviado", "código de acesso ao próprio número que o pediu"))
+        self.assertNotIn("Não quer mais receber", self.falso.enviados[0][2])
 
     def test_demo_nunca_sai_mesmo_com_envio_real(self):
-        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614")
-        self.assertEqual(s.enviar("o", "vespera", DONO, "oi", demo=True)["estado"], "simulado")
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        self.assertEqual(s.enviar(oid, "turno", "5511922220001", "oi", demo=True)["estado"], "simulado")
         self.assertEqual(self.falso.enviados, [])
 
-    def test_registro_mascara_telefone_real(self):
-        r = self.saida().enviar("o", "vespera", "5511922221234", "oi")
-        self.assertEqual(r["destino"], "****-1234")
+    def test_registro_mascara_telefone_e_guarda_id_e_autorizacao(self):
+        oid, _ = self.org_com_escala()
+        self.falso.ident = "ABC123"
+        r = self.real().enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)
+        self.assertEqual((r["destino"], r["id"]), ("****-0001", "ABC123"))
+        gravado = self.real().ler()[-1]
+        self.assertEqual((gravado["estado"], gravado["autorizacao"], gravado["id"]),
+                         ("enviado", "pessoa cadastrada na organização", "ABC123"))
+        self.assertNotIn("redirecionado", gravado)
+
+    def test_limite_diario_por_organizacao(self):
+        oid, _ = self.org_com_escala()
+        s = self.real(ESCALA_GERAL_LIMITE_DIARIO="2")
+        estados = [s.enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)["estado"] for _ in range(3)]
+        self.assertEqual(estados, ["enviado", "enviado", "bloqueado"])
+        self.assertIn("limite diário", s.ler()[-1]["motivo"])
+        self.assertEqual(s.enviar("acesso", "codigo", "5511922220001", "c")["estado"], "enviado")  # código não conta
+
+    def test_nao_quero_receber_e_voltar(self):
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        r = s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)
+        self.assertIn("/api/receber/", self.falso.enviados[0][2])
+        token = s.nao_receber.token("5511922220001")
+        self.assertEqual(s.nao_receber.telefone_do_token(token), "5511922220001")
+        self.assertEqual(s.nao_receber.telefone_do_token(token[:-1] + ("0" if token[-1] != "0" else "1")), "")
+        s.nao_receber.marcar("5511922220001", sair=True)
+        r = s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)
+        self.assertEqual((r["estado"], r["motivo"]), ("bloqueado", "a pessoa pediu para não receber"))
+        self.assertEqual(s.enviar("acesso", "codigo", "5511922220001", "c")["estado"], "enviado")  # o próprio pedido passa
+        s.nao_receber.marcar("5511922220001", sair=False)
+        self.assertEqual(s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)["estado"], "enviado")
+
+    def test_silencio_noturno_para_automatico_mas_nao_para_codigo_e_teste(self):
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        noite = utc(2027, 1, 4, 23, 0)
+        r = s.enviar(oid, "turno", "5511922220001", "oi", agora=noite)
+        self.assertEqual((r["estado"], r["motivo"]), ("bloqueado", "silêncio noturno (22h às 6h)"))
+        self.assertEqual(s.enviar(oid, "teste", "5511922220001", "oi", agora=noite)["estado"], "enviado")
+        self.assertEqual(s.enviar("acesso", "codigo", "5511922220001", "c", agora=noite)["estado"], "enviado")
+        # 22h em São Paulo ainda é 21h em Manaus
+        self.assertEqual(s.enviar(oid, "turno", "5511922220001", "oi", agora=utc(2027, 1, 4, 22, 30),
+                                  fuso="America/Manaus")["estado"], "enviado")
+
+    def test_lembrete_no_silencio_e_recusado_na_validacao(self):
+        lem = msg.lembretes_padrao("neutro")[1]
+        for hora in ("23:00", "21:59", "05:59"):  # 21:59 só seria visto pelo cron às 22:00 (achado R1)
+            lem["hora"] = hora
+            self.assertTrue(any("06:00 e 21:30" in e for e in msg.erros_do_lembrete(lem)), hora)
+        lem["hora"] = "21:30"
+        self.assertEqual(msg.erros_do_lembrete(lem), [])
+
+    def test_agendador_no_silencio_nao_grava_chave(self):
+        oid, _ = self.org_com_escala()
+        esc = self.a.escala(oid, "plantao")
+        for l in esc["lembretes"]:
+            l["hora"] = "22:00" if l["cobertura"] == "turno" else l["hora"]
+        self.a.gravar_escala(oid, esc)
+        s = self.real()
+        self.assertEqual([x for x in ag.Agendador(self.a, s).executar(utc(2027, 1, 4, 22, 0)) if x["tipo"] == "turno"], [])
+        self.assertFalse([k for k in arm.ler_json(os.path.join(self.dir, "registro-agendador.json"), {}) if "|vespera|" in k])
+
+    def test_id_acesso_e_reservado(self):
+        o = self.a.criar_org("Acesso", "outro", "America/Sao_Paulo", "5511911110001")
+        self.assertNotEqual(o["id"], "acesso")
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.criar_org("X", "outro", "America/Sao_Paulo", "5511911110001", org_id="acesso")
+
+    def test_chave_vazia_dos_links_falha_fechada(self):
+        with open(os.path.join(self.dir, "segredo-links.key"), "w") as f:
+            f.write("")
+        with self.assertRaises(envio.Recusado):
+            self.real().nao_receber.token("5511922220001")
 
 
 class TestIsolamento(Base):
@@ -271,7 +400,7 @@ class TestMensagens(unittest.TestCase):
 
 class TestAgendador(Base):
     def rodar(self, quando_utc, **amb):
-        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614", **amb)
+        s = self.saida(ESCALA_GERAL_ENVIO="real", **amb)
         return ag.Agendador(self.a, s, "https://exemplo").executar(quando_utc)
 
     def test_vespera_as_18h_no_fuso_da_org(self):
@@ -279,7 +408,9 @@ class TestAgendador(Base):
         r = self.rodar(utc(2027, 1, 4, 18, 1))
         vesp = [x for x in r if x["tipo"] == "turno"]
         self.assertTrue(vesp)
-        self.assertTrue(all(x["estado"] == "bloqueado" for x in vesp))  # terceiros: trava
+        self.assertTrue(all(x["estado"] == "enviado" for x in vesp))  # pessoas cadastradas recebem de verdade
+        self.assertTrue(all(x["autorizacao"] == "pessoa cadastrada na organização" for x in vesp))
+        self.assertEqual(len(self.falso.enviados), len(vesp))
         self.assertEqual(self.rodar(utc(2027, 1, 4, 17, 59)), [])
 
     def test_fuso_diferente_desloca_o_horario(self):
@@ -308,7 +439,8 @@ class TestAgendador(Base):
         self.assertEqual([x["tipo"] for x in previa], ["mensal-previa"])
         self.assertTrue(previa[0]["imagem"])
         grupo = [x for x in self.rodar(utc(2027, 1, 31, 18, 0)) if x["tipo"].startswith("mensal")]
-        self.assertEqual([(x["tipo"], x["estado"], x["destino"]) for x in grupo], [("mensal", "bloqueado", "grupo")])
+        self.assertEqual([(x["tipo"], x["estado"], x["destino"]) for x in grupo], [("mensal", "enviado", "grupo")])
+        self.assertEqual(self.falso.enviados[-1][:2], ("imagem", "120363000000000009@g.us"))
 
     def test_mes_cancelado_nao_vai_ao_grupo(self):
         oid, _ = self.org_com_escala()
@@ -412,9 +544,10 @@ class TestHTTP(Base):
         with open(os.path.join(site, "index.html"), "w", encoding="utf-8") as f:
             f.write("<html>ok</html>")
         self.amb = {"ESCALA_GERAL_DADOS": os.path.join(self.dir, "dados"), "ESCALA_GERAL_SITE": site,
-                    "ESCALA_GERAL_CONTAS_LIBERADAS": DONO, "ESCALA_GERAL_SHA": "abc1234"}
+                    "ESCALA_GERAL_SHA": "abc1234"}
         self.app = eg.Aplicacao(self.amb)
-        self.app.saida = envio.Saida(os.path.join(self.dir, "dados", "saida.jsonl"), {}, cliente_fabrica=lambda: self.falso)
+        self.app.saida = envio.Saida(os.path.join(self.dir, "dados", "saida.jsonl"), {"ESCALA_GERAL_ENVIO": "real"},
+                                     cliente_fabrica=lambda: self.falso, autorizador=self.app.armazem.motivo_destino)
         self.app.porteiros_semente = PORTEIROS_FIXO
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), eg.criar_manipulador(self.app))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -441,7 +574,7 @@ class TestHTTP(Base):
     def entrar(self, tel):
         codigos = []
         original = self.app.codigos.gerar
-        self.app.codigos.gerar = lambda t, agora=None: codigos.append(original(t)) or codigos[-1]
+        self.app.codigos.gerar = lambda t, agora=None, origem="": codigos.append(original(t)) or codigos[-1]
         self.assertEqual(self.pedir("POST", "/api/auth/codigo", {"telefone": tel})[0], 200)
         st, _, biscoito = self.pedir("POST", "/api/auth/entrar", {"telefone": tel, "codigo": codigos[-1]})
         self.assertEqual(st, 200)
@@ -458,10 +591,70 @@ class TestHTTP(Base):
     def test_sem_sessao_401(self):
         self.assertEqual(self.pedir("GET", "/api/orgs")[0], 401)
 
-    def test_numero_desconhecido_nao_recebe_codigo_e_resposta_e_igual(self):
-        st, r, _ = self.pedir("POST", "/api/auth/codigo", {"telefone": "5511977776666"})
+    def test_numero_novo_recebe_codigo_entra_e_cria_organizacao(self):
+        novo = "5521977776666"  # nenhum cadastro, nenhuma lista: o login é aberto
+        biscoito = self.entrar(novo)
+        self.assertEqual([(e[1], "Código" in e[2]) for e in self.falso.enviados], [(novo, True)])
+        registro = self.app.saida.ler()[-1]
+        self.assertEqual((registro["estado"], registro["autorizacao"]), ("enviado", "código de acesso ao próprio número que o pediu"))
+        st, r, _ = self.pedir("POST", "/api/orgs", {"nome": "Minha Equipe", "tipo": "outro"}, biscoito)
         self.assertEqual(st, 200)
-        self.assertEqual(self.app.saida.ler(), [])
+        self.assertEqual(r["organizacao"]["admins"][0]["telefone"], novo)
+
+    def test_2614_entra_como_qualquer_numero(self):
+        self.entrar(DONO)
+        self.assertEqual(self.app.saida.ler()[-1]["autorizacao"], "código de acesso ao próprio número que o pediu")
+
+    def test_limite_de_codigo_por_origem(self):
+        for k in range(eg.MAX_PEDIDOS_ORIGEM_HORA):
+            self.assertEqual(self.pedir("POST", "/api/auth/codigo", {"telefone": f"55219777700{k:02d}"})[0], 200)
+        st, r, _ = self.pedir("POST", "/api/auth/codigo", {"telefone": "5521977770099"})
+        self.assertEqual(st, 429)
+        self.assertIn("conexão", r["erro"])
+        # Primeiro valor do X-Forwarded-For vem do cliente: trocá-lo não fura o limite (achado R3).
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        c.request("POST", "/api/auth/codigo", body=json.dumps({"telefone": "5521977770098"}),
+                  headers={"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.9, 127.0.0.1"})
+        self.assertEqual(c.getresponse().status, 429)
+        c.close()
+
+    def test_pessoa_cadastrada_recebe_teste_e_quem_nao_esta_no_cadastro_nao(self):
+        dono = self.entrar(DONO)
+        oid = self.pedir("POST", "/api/orgs", {"nome": "Org Envio"}, dono)[1]["organizacao"]["id"]
+        eid = self.pedir("POST", f"/api/orgs/{oid}/escalas", {"modelo": "plantao-24h"}, dono)[1]["escala"]["id"]
+        st, cad, _ = self.pedir("PUT", f"/api/orgs/{oid}/cadastro",
+                                {"pessoas": [{"nome": "Rita", "telefone": "31 98888-7777", "escalas": [eid]}]}, dono)
+        self.assertEqual(st, 200)
+        pid = cad["pessoas"][0]["id"]
+        lem = self.pedir("GET", f"/api/orgs/{oid}/escalas/{eid}", None, dono)[1]["escala"]["lembretes"][0]["id"]
+        st, r, _ = self.pedir("POST", f"/api/orgs/{oid}/escalas/{eid}/testar-envio", {"lembrete": lem, "pessoa": pid}, dono)
+        self.assertEqual((st, r["envio"]["estado"], r["envio"]["autorizacao"]), (200, "enviado", "pessoa cadastrada na organização"))
+        self.assertEqual(self.falso.enviados[-1][1], "5531988887777")
+        self.assertIn("Rita", self.falso.enviados[-1][2])
+        self.assertEqual(self.pedir("POST", f"/api/orgs/{oid}/escalas/{eid}/testar-envio",
+                                    {"lembrete": lem, "pessoa": "nao-existe"}, dono)[0], 404)
+        st, ag_r, _ = self.pedir("GET", f"/api/orgs/{oid}/escalas/{eid}/agenda", None, dono)
+        self.assertEqual((ag_r["envio"]["modo"], ag_r["envio"]["usadasHoje"]), ("real", 1))
+        self.assertNotIn("trava", ag_r)
+
+    def test_pagina_nao_quero_receber_e_voltar(self):
+        token = self.app.saida.nao_receber.token("5531988887777")
+        st, html, _ = self.pedir("GET", f"/api/receber/{token}")
+        self.assertEqual(st, 200)
+        self.assertIn("Não quero mais receber", html.decode())
+        self.assertFalse(self.app.saida.nao_receber.bloqueado("5531988887777"))  # GET não muda nada
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        c.request("POST", f"/api/receber/{token}", body="acao=sair", headers={"Content-Type": "application/x-www-form-urlencoded"})
+        resp = c.getresponse()
+        self.assertEqual(resp.status, 200)
+        self.assertIn("não recebe mais", resp.read().decode())
+        c.close()
+        self.assertTrue(self.app.saida.nao_receber.bloqueado("5531988887777"))
+        self.assertIn("Quero voltar a receber", self.pedir("GET", f"/api/receber/{token}")[1].decode())
+        self.assertEqual(self.pedir("POST", f"/api/receber/{token}", {"acao": "voltar"})[1], {"ok": True, "recebe": True})
+        self.assertFalse(self.app.saida.nao_receber.bloqueado("5531988887777"))
+        falso = token[:-1] + ("0" if token[-1] != "0" else "1")
+        self.assertEqual(self.pedir("GET", f"/api/receber/{falso}")[0], 404)
 
     def test_codigo_errado_401(self):
         self.pedir("POST", "/api/auth/codigo", {"telefone": DONO})
