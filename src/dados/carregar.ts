@@ -107,14 +107,14 @@ export function completarConfig(lido: ConfigLida | null | undefined): Configurac
 const TENTATIVAS = 3
 const ESPERA_MS = 400
 
-async function buscarJSON<T>(caminho: string, padrao: T | null = null): Promise<T> {
+async function buscarJSON<T>(caminho: string, padrao: T | null = null, base = `${import.meta.env.BASE_URL}dados/`): Promise<T> {
   let ultimoErro: unknown = null
 
   for (let tentativa = 1; tentativa <= TENTATIVAS; tentativa++) {
     try {
       // `?v=` novo a cada tentativa: sem isso a segunda poderia ser servida do cache da primeira.
-      const url = `${import.meta.env.BASE_URL}dados/${caminho}?v=${Date.now()}-${tentativa}`
-      const resp = await fetch(url, { cache: 'no-store' })
+      const url = `${base}${caminho}?v=${Date.now()}-${tentativa}`
+      const resp = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
 
       if (resp.ok) return (await resp.json()) as T
 
@@ -196,11 +196,15 @@ export function retratoPublicado(pessoas: Pessoa[], blocos: Bloco[], config: Con
   return { pessoas, blocos, config, turnos: emendarBlocos(blocos) }
 }
 
-export async function carregarDados(): Promise<DadosPublicados> {
+/**
+ * `base` (SOL-20261229-83): no produto com várias escalas, cada uma vem do servidor
+ * (`/api/publico/<org>/<escala>/`, ou a prévia autenticada). Sem `base`, o caminho de sempre.
+ */
+export async function carregarDados(base?: string): Promise<DadosPublicados> {
   const [arqPessoas, arqBlocos, config] = await Promise.all([
-    buscarJSON<ArquivoPessoas>('pessoas.json'),
-    buscarJSON<ArquivoBlocos>('blocos.json'),
-    buscarJSON<ConfigLida>('config.json', CONFIG_PADRAO),
+    buscarJSON<ArquivoPessoas>('pessoas.json', null, base),
+    buscarJSON<ArquivoBlocos>('blocos.json', null, base),
+    buscarJSON<ConfigLida>('config.json', CONFIG_PADRAO, base),
   ])
   const pessoas = arqPessoas?.pessoas ?? []
   const blocos = arqBlocos?.blocos ?? []

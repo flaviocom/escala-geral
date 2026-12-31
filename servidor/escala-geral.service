@@ -1,0 +1,22 @@
+# Servidor do escala-geral (escalas.charmway.com.br) — SOL-20261229-83.
+# Serviço próprio: não compartilha porta, pasta, dados nem configuração com o escala-admin.
+[Unit]
+Description=escala-geral - varias organizacoes e escalas (escalas.charmway.com.br)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/escala-geral/app
+Environment=ESCALA_GERAL_DADOS=/opt/escala-geral/dados
+Environment=ESCALA_GERAL_HOST=172.19.0.1
+Environment=ESCALA_GERAL_PORTA=18790
+Environment=ESCALA_GERAL_ORIGEM=https://escalas.charmway.com.br
+UMask=0077
+StandardInput=null
+ExecStart=/usr/bin/python3 -B /opt/escala-geral/app/servidor/escala_geral.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

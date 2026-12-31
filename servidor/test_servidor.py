@@ -1,0 +1,535 @@
+"""Testes do servidor do escala-geral (SOL-20261229-83). `python -m unittest discover -s servidor`.
+
+Nenhum teste toca a rede: o WhatsApp é um cliente falso injetado, e a semente dos porteiros recebe um
+retrato fixo em vez de ler o site público.
+"""
+import base64
+import datetime as dt
+import http.client
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, AQUI)
+
+import agendador as ag  # noqa: E402
+import armazem as arm  # noqa: E402
+import envio  # noqa: E402
+import escala_geral as eg  # noqa: E402
+import imagem  # noqa: E402
+import mensagens as msg  # noqa: E402
+import modelos  # noqa: E402
+import motor_modelo  # noqa: E402
+import semente  # noqa: E402
+
+SP = ZoneInfo("America/Sao_Paulo")
+DONO = "5511988882614"
+PORTEIROS_FIXO = {
+    "pessoas.json": {"versao": 1, "pessoas": [{"id": "p1", "nome": "Pessoa Um", "ativo": True, "restricoes": {}},
+                                               {"id": "p2", "nome": "Pessoa Dois", "ativo": True, "restricoes": {}}]},
+    "config.json": modelos.config_do_modelo("portaria-igreja", "Igreja", "Porteiros"),
+    "blocos.json": {"versao": 1, "blocos": []},
+}
+
+
+class ClienteFalso:
+    def __init__(self):
+        self.enviados = []
+
+    def enviar_texto(self, tel, texto):
+        self.enviados.append(("texto", tel, texto))
+        return {"resultado": "enviado", "http": 201}
+
+    def enviar_imagem(self, tel, png, legenda):
+        self.enviados.append(("imagem", tel, legenda))
+        return {"resultado": "enviado", "http": 201}
+
+
+def utc(ano, mes, dia, h, m=0, fuso=SP):
+    return dt.datetime(ano, mes, dia, h, m, tzinfo=fuso).astimezone(dt.timezone.utc)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="eg-teste-")
+        self.a = arm.Armazem(self.dir)
+        self.falso = ClienteFalso()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def saida(self, **amb):
+        return envio.Saida(os.path.join(self.dir, "saida.jsonl"), amb, cliente_fabrica=lambda: self.falso)
+
+    def org_com_escala(self, oid="org-a", tel="5511911110001", modelo="plantao-24h", nomes=("Ana Lima", "Beto Reis", "Caio Luz")):
+        self.a.criar_org(f"Organização {oid}", "outro", "America/Sao_Paulo", tel, org_id=oid)
+        cfg = modelos.config_do_modelo(modelo, oid, "Plantão")
+        ids = [arm.gerar_id(n, set()) for n in nomes]
+        pessoas = {"versao": 1, "pessoas": [{"id": i, "nome": n, "ativo": True, "restricoes": {}} for i, n in zip(ids, nomes)]}
+        blocos = semente.bloco_de_rodizio(cfg, ids, dt.date(2027, 1, 1), dt.date(2027, 2, 28), "b1")
+        lems = msg.lembretes_padrao("neutro")
+        for l in lems:
+            l["ativo"] = True
+        self.a.criar_escala(oid, "Plantão", modelo, cfg, pessoas=pessoas, blocos=blocos, lembretes=lems, esc_id="plantao",
+                            grupo="120363000000000009@g.us")
+        self.a.gravar_cadastro(oid, [{"id": i, "nome": n, "telefone": f"55119222200{k:02d}", "escalas": ["plantao"]}
+                                     for k, (i, n) in enumerate(zip(ids, nomes))])
+        return oid, ids
+
+
+class TestTravaDeEnvio(Base):
+    def test_padrao_e_simulado_e_nada_sai(self):
+        r = self.saida().enviar("o", "vespera", "5511922220000", "oi")
+        self.assertEqual(r["estado"], "simulado")
+        self.assertEqual(self.falso.enviados, [])
+
+    def test_real_bloqueia_terceiro_e_libera_so_o_dono(self):
+        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614")
+        self.assertEqual(s.enviar("o", "vespera", "5511922220000", "oi")["estado"], "bloqueado")
+        self.assertEqual(s.enviar("o", "mensal", "120363000000000009@g.us", "oi")["estado"], "bloqueado")
+        self.assertEqual(s.enviar("o", "vespera", DONO, "oi")["estado"], "enviado")
+        self.assertEqual([e[1] for e in self.falso.enviados], [DONO])
+
+    def test_real_sem_lista_falha_fechada(self):
+        s = self.saida(ESCALA_GERAL_ENVIO="real")
+        self.assertEqual(s.enviar("o", "codigo", DONO, "oi")["estado"], "bloqueado")
+        self.assertEqual(self.falso.enviados, [])
+
+    def test_redirecionar_vai_ao_dono_com_aviso(self):
+        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614", ESCALA_GERAL_REDIRECIONAR="1")
+        r = s.enviar("o", "vespera", "5511922220000", "oi")
+        self.assertTrue(r["redirecionado"])
+        self.assertEqual(self.falso.enviados[0][1], "2614")
+        self.assertIn("TESTE", self.falso.enviados[0][2])
+
+    def test_demo_nunca_sai_mesmo_com_envio_real(self):
+        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614")
+        self.assertEqual(s.enviar("o", "vespera", DONO, "oi", demo=True)["estado"], "simulado")
+        self.assertEqual(self.falso.enviados, [])
+
+    def test_registro_mascara_telefone_real(self):
+        r = self.saida().enviar("o", "vespera", "5511922221234", "oi")
+        self.assertEqual(r["destino"], "****-1234")
+
+
+class TestIsolamento(Base):
+    def test_admin_de_uma_org_nao_ve_a_outra(self):
+        self.org_com_escala("org-a", "5511911110001")
+        self.org_com_escala("org-b", "5511911110002")
+        sessao_a = {"telefone": "5511911110001", "demo": False}
+        self.a.exigir_acesso(sessao_a, "org-a")
+        with self.assertRaises(arm.ErroRequisicao) as c:
+            self.a.exigir_acesso(sessao_a, "org-b")
+        self.assertEqual(c.exception.status, 404)
+
+    def test_sessao_demo_nao_entra_em_org_real(self):
+        self.org_com_escala("org-a", semente.ADMIN_DEMO)
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.exigir_acesso({"telefone": semente.ADMIN_DEMO, "demo": True}, "org-a")
+
+    def test_identificador_com_caminho_e_recusado(self):
+        for ruim in ("../x", "A", "a/b", "", "a" * 60):
+            with self.assertRaises(arm.ErroRequisicao):
+                self.a.p_org(ruim)
+
+    def test_cadastro_fica_na_pasta_da_org(self):
+        self.org_com_escala("org-a", "5511911110001")
+        self.org_com_escala("org-b", "5511911110002", nomes=("Zeca Lima",))
+        self.assertEqual([p["nome"] for p in self.a.cadastro("org-b")["pessoas"]], ["Zeca Lima"])
+
+
+class TestPrivacidade(Base):
+    def test_publico_nunca_recebe_telefone(self):
+        oid, ids = self.org_com_escala()
+        publico = json.dumps(self.a.publicado(oid, "plantao", "pessoas.json"))
+        self.assertNotIn("55119222200", publico)
+        self.assertNotIn("telefone", publico)
+
+    def test_publicar_campo_privado_e_recusado(self):
+        oid, _ = self.org_com_escala()
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.publicar(oid, "plantao", "config.json", {"versao": 1, "telefone": "x"})
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.publicar(oid, "plantao", "config.json", {"versao": 1, "nota": "ligue 11 98888-2614"})
+
+    def test_pessoas_publicas_perde_campos_privados(self):
+        oid, _ = self.org_com_escala()
+        r = self.a.publicar(oid, "plantao", "pessoas.json", {"versao": 1, "pessoas": [
+            {"id": "x1", "nome": "X", "telefone": "5511999990000", "restricoes": {"celular": "1", "diasPermitidos": [0]}}]})
+        self.assertEqual(r["novo"]["pessoas"][0], {"id": "x1", "nome": "X", "ativo": True, "restricoes": {"diasPermitidos": [0]}})
+
+    def test_cadastro_sincroniza_nome_e_situacao(self):
+        oid, ids = self.org_com_escala()
+        cad = self.a.cadastro(oid)["pessoas"]
+        cad[0]["nome"] = "Ana Renomeada"
+        cad[1]["ativo"] = False
+        self.a.gravar_cadastro(oid, cad)
+        pub = {p["id"]: p for p in self.a.publicado(oid, "plantao", "pessoas.json")["pessoas"]}
+        self.assertEqual(pub[ids[0]]["nome"], "Ana Renomeada")
+        self.assertFalse(pub[ids[1]]["ativo"])
+
+    def test_cadastro_recusa_telefone_invalido(self):
+        oid, _ = self.org_com_escala()
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.gravar_cadastro(oid, [{"nome": "X", "telefone": "123"}])
+
+
+class TestSessao(Base):
+    def test_sessao_vale_30_dias_e_expira(self):
+        t0 = 1_800_000_000
+        token = self.a.criar_sessao(DONO, agora=t0)
+        self.assertIsNotNone(self.a.sessao(token, agora=t0 + 29 * 86400))
+        self.assertIsNone(self.a.sessao(token, agora=t0 + 30 * 86400 + 1))
+
+    def test_token_fica_so_como_hash(self):
+        token = self.a.criar_sessao(DONO)
+        with open(os.path.join(self.dir, "sessoes.json"), encoding="utf-8") as f:
+            self.assertNotIn(token, f.read())
+
+    def test_sair_encerra(self):
+        token = self.a.criar_sessao(DONO)
+        self.a.encerrar_sessao(token)
+        self.assertIsNone(self.a.sessao(token))
+
+    def test_codigo_um_uso_validade_e_tentativas(self):
+        c = eg.Codigos()
+        cod = c.gerar(DONO, agora=1000)
+        self.assertFalse(c.conferir(DONO, "000000" if cod != "000000" else "111111", agora=1001))
+        self.assertTrue(c.conferir(DONO, cod, agora=1002))
+        self.assertFalse(c.conferir(DONO, cod, agora=1003))  # um uso só
+        cod2 = c.gerar(DONO, agora=2000)
+        self.assertFalse(c.conferir(DONO, cod2, agora=2000 + 301))  # 5 minutos
+        cod3 = c.gerar(DONO, agora=3000)
+        for _ in range(5):
+            c.conferir(DONO, "999999" if cod3 != "999999" else "888888", agora=3001)
+        self.assertFalse(c.conferir(DONO, cod3, agora=3002))  # 5 erros travam
+
+    def test_limite_de_pedidos(self):
+        c = eg.Codigos()
+        for i in range(3):
+            c.gerar(DONO, agora=100 + i)
+        with self.assertRaises(arm.ErroRequisicao):
+            c.gerar(DONO, agora=110)
+
+
+class TestModelos(Base):
+    def test_cria_tipos_diferentes_de_escala(self):
+        self.a.criar_org("Org", "outro", "America/Sao_Paulo", DONO, org_id="org-m")
+        for mid in modelos.MODELOS:
+            cfg = modelos.config_do_modelo(mid, "Org", mid)
+            e = self.a.criar_escala("org-m", f"Escala {mid}", mid, cfg, lembretes=modelos.lembretes_do_modelo(mid))
+            self.assertEqual(self.a.publicado("org-m", e["id"], "config.json")["malhaPadrao"]["regras"],
+                             modelos.MODELOS[mid]["regras"])
+        self.assertEqual(len(self.a.ids_escalas("org-m")), len(modelos.MODELOS))
+
+    def test_plantao_vira_a_meia_noite(self):
+        noite = [r for r in modelos.MODELOS["plantao-24h"]["regras"] if r["turnos"] == ["NOITE"]][0]
+        self.assertLess(noite["horaFim"], noite["horaInicio"])
+
+    def test_pacote_igreja_e_opcional(self):
+        igreja = modelos.lembretes_do_modelo("plantao-24h", "igreja")
+        neutro = modelos.lembretes_do_modelo("plantao-24h")
+        self.assertIn("A paz de Deus", igreja[0]["modelo"]["texto"])
+        self.assertNotIn("A paz de Deus", neutro[0]["modelo"]["texto"])
+
+
+class TestMensagens(unittest.TestCase):
+    def test_horario_exato_do_turno(self):
+        t = {"data": "2027-01-04", "tipo": "NOITE", "horaInicio": "19:00", "horaFim": "07:00"}
+        self.assertEqual(msg.horario_do_turno(t, {}), "19:00–07:00")
+
+    def test_variavel_desconhecida_e_erro(self):
+        self.assertTrue(msg.erros_do_texto("Olá {nme} {data}", "turno"))
+
+    def test_mensal_exige_mes(self):
+        self.assertTrue(msg.erros_do_texto("Escala {escala}", "mensal"))
+        self.assertFalse(msg.erros_do_texto("Escala {escala} de {mes}", "mensal"))
+
+    def test_sugestao_sem_motor_respeita_tom_e_variaveis(self):
+        for cob in msg.COBERTURAS:
+            r = motor_modelo.sugestao_sem_motor("tom formal para a empresa", "medio", cob)
+            self.assertEqual(r["erros"], [], cob)
+        self.assertIn("Prezado", motor_modelo.sugestao_sem_motor("formal", "curto", "turno")["texto"])
+        self.assertIn("A paz de Deus", motor_modelo.sugestao_sem_motor("igreja", "curto", "turno")["texto"])
+
+    def test_alteracao_de_texto_exige_versao_e_historico(self):
+        antigo = msg.lembretes_padrao()[0]["modelo"]
+        novo = {**antigo, "texto": antigo["texto"] + "!"}
+        with self.assertRaises(msg.ModeloInvalido):
+            msg.conferir_alteracao_de_modelo(antigo, novo)
+        ok = {**novo, "versao": 2, "historico": [{"texto": antigo["texto"], "versao": 1}]}
+        msg.conferir_alteracao_de_modelo(antigo, ok)
+
+
+class TestAgendador(Base):
+    def rodar(self, quando_utc, **amb):
+        s = self.saida(ESCALA_GERAL_ENVIO="real", ESCALA_GERAL_DESTINOS_PERMITIDOS="2614", **amb)
+        return ag.Agendador(self.a, s, "https://exemplo").executar(quando_utc)
+
+    def test_vespera_as_18h_no_fuso_da_org(self):
+        oid, ids = self.org_com_escala()
+        r = self.rodar(utc(2027, 1, 4, 18, 1))
+        vesp = [x for x in r if x["tipo"] == "turno"]
+        self.assertTrue(vesp)
+        self.assertTrue(all(x["estado"] == "bloqueado" for x in vesp))  # terceiros: trava
+        self.assertEqual(self.rodar(utc(2027, 1, 4, 17, 59)), [])
+
+    def test_fuso_diferente_desloca_o_horario(self):
+        oid, _ = self.org_com_escala()
+        org = self.a.org(oid)
+        org["fuso"] = "America/Manaus"  # UTC−4
+        self.a.gravar_org(org)
+        self.assertEqual([x for x in self.rodar(utc(2027, 1, 4, 18, 1)) if x["tipo"] == "turno"], [])  # 17:01 em Manaus
+        self.assertTrue([x for x in self.rodar(utc(2027, 1, 4, 19, 1)) if x["tipo"] == "turno"])  # 18:01 em Manaus
+
+    def test_nao_repete_o_mesmo_envio(self):
+        self.org_com_escala()
+        primeiro = self.rodar(utc(2027, 1, 4, 18, 1))
+        self.assertTrue(primeiro)
+        self.assertEqual(self.rodar(utc(2027, 1, 4, 18, 3)), [])
+
+    def test_resumo_semanal_segunda_8h(self):
+        self.org_com_escala()
+        r = self.rodar(utc(2027, 1, 4, 8, 0))  # 04/01/2027 é segunda
+        self.assertTrue([x for x in r if x["tipo"] == "semana"])
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 5, 8, 0)) if x["tipo"] == "semana"])
+
+    def test_mensal_previa_na_vespera_e_grupo_no_ultimo_dia(self):
+        oid, _ = self.org_com_escala()
+        previa = [x for x in self.rodar(utc(2027, 1, 30, 18, 0)) if x["tipo"].startswith("mensal")]
+        self.assertEqual([x["tipo"] for x in previa], ["mensal-previa"])
+        self.assertTrue(previa[0]["imagem"])
+        grupo = [x for x in self.rodar(utc(2027, 1, 31, 18, 0)) if x["tipo"].startswith("mensal")]
+        self.assertEqual([(x["tipo"], x["estado"], x["destino"]) for x in grupo], [("mensal", "bloqueado", "grupo")])
+
+    def test_mes_cancelado_nao_vai_ao_grupo(self):
+        oid, _ = self.org_com_escala()
+        esc = self.a.escala(oid, "plantao")
+        esc["mensal"] = {"cancelados": ["2027-02"]}
+        self.a.gravar_escala(oid, esc)
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 31, 18, 0)) if x["tipo"] == "mensal"])
+
+    def test_alteracao_espera_5_min_e_respeita_silencio(self):
+        oid, ids = self.org_com_escala()
+        antes = self.a.publicado(oid, "plantao", "blocos.json")
+        depois = json.loads(json.dumps(antes))
+        t = next(t for t in depois["blocos"][0]["turnos"]
+                 if t["data"] >= "2027-01-15" and ids[0] in t["pessoas"] and ids[2] not in t["pessoas"])
+        t["pessoas"] = [ids[2] if p == ids[0] else p for p in t["pessoas"]]
+        difs = ag.diferencas(antes, depois, "2027-01-10")
+        self.assertTrue(difs)
+        publicado_em = int(utc(2027, 1, 10, 21, 50).timestamp())
+        ag.acumular_pendencias(self.a, oid, "plantao", difs, publicado_em)
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 10, 21, 53)) if x["tipo"] == "alteracao"])  # < 5 min
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 10, 22, 30)) if x["tipo"] == "alteracao"])  # silêncio
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 11, 5, 59)) if x["tipo"] == "alteracao"])
+        manha = [x for x in self.rodar(utc(2027, 1, 11, 6, 0)) if x["tipo"] == "alteracao"]
+        self.assertEqual(len(manha), len(difs))
+        self.assertFalse([x for x in self.rodar(utc(2027, 1, 11, 6, 2)) if x["tipo"] == "alteracao"])  # não repete
+
+    def test_entrar_e_sair_do_mesmo_turno_se_anulam(self):
+        oid, ids = self.org_com_escala()
+        turno = {"data": "2027-01-20", "tipo": "NOITE", "pessoas": [ids[0]]}
+        ag.acumular_pendencias(self.a, oid, "plantao", {ids[0]: {"entrou": [turno], "saiu": []}}, 1)
+        pend = ag.acumular_pendencias(self.a, oid, "plantao", {ids[0]: {"entrou": [], "saiu": [turno]}}, 2)
+        self.assertEqual(pend, {})
+
+    def test_ensaio_nao_grava_registro(self):
+        self.org_com_escala()
+        s = self.saida()
+        rel = ag.Agendador(self.a, s).executar(utc(2027, 1, 4, 18, 1), ensaio=True)
+        self.assertTrue(rel and all(x["estado"] == "simulado" for x in rel))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "registro-agendador.json")))
+
+    def test_passado_nao_gera_aviso_de_alteracao(self):
+        oid, ids = self.org_com_escala()
+        antes = self.a.publicado(oid, "plantao", "blocos.json")
+        depois = json.loads(json.dumps(antes))
+        depois["blocos"][0]["turnos"][0]["pessoas"] = []
+        self.assertEqual(ag.diferencas(antes, depois, "2027-02-01"), {})
+
+    def test_proximos_envios_lista_sem_enviar(self):
+        oid, _ = self.org_com_escala()
+        itens = ag.proximos_envios(self.a, oid, "plantao", utc(2027, 1, 25, 12), dias=8)
+        self.assertTrue(any(i["tipo"] == "imagem ao grupo" for i in itens))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "saida.jsonl")))
+
+
+class TestImagem(unittest.TestCase):
+    def test_png_valido(self):
+        png = imagem.renderizar_mes("Org", "Plantão", "janeiro de 2027",
+                                    [{"data": "2027-01-04", "tipo": "NOITE", "horaInicio": "19:00", "horaFim": "07:00", "pessoas": ["a"]}],
+                                    {"a": "Ana"})
+        self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+
+
+class TestDemonstracao(Base):
+    def test_reinicio_recria_demos_e_preserva_org_real(self):
+        self.org_com_escala("org-real", DONO)
+        orgs = semente.reiniciar_demonstracao(self.a, porteiros=PORTEIROS_FIXO, hoje=dt.date(2027, 1, 1))
+        self.assertIn("demo-jardim-sao-luiz", orgs)
+        self.assertIn("demo-hospital-exemplo", orgs)
+        self.assertGreaterEqual(len(self.a.ids_escalas("demo-hospital-exemplo")), 2)
+        semente.reiniciar_demonstracao(self.a, porteiros=PORTEIROS_FIXO)
+        self.assertEqual(self.a.org("org-real")["admins"][0]["telefone"], DONO)
+
+    def test_migracao_preserva_a_demonstracao_antiga(self):
+        semente.reiniciar_demonstracao(self.a, porteiros=PORTEIROS_FIXO)
+        antigos = arm.ler_json(os.path.join(semente.RAIZ_REPO, "public", "dados", "blocos.json"))
+        self.assertEqual(self.a.publicado("demo-condominio-exemplo", "portaria", "blocos.json"), antigos)
+
+    def test_demo_usa_telefones_ficticios(self):
+        semente.reiniciar_demonstracao(self.a, porteiros=PORTEIROS_FIXO)
+        for oid in self.a.ids_orgs():
+            for p in self.a.cadastro(oid)["pessoas"]:
+                self.assertTrue(p["telefone"].startswith("5511900000"), p)
+
+
+class TestHTTP(Base):
+    """Servidor de verdade numa porta livre: rotas, cookie, isolamento pela API."""
+
+    def setUp(self):
+        super().setUp()
+        site = os.path.join(self.dir, "site")
+        os.makedirs(os.path.join(site, "assets"))
+        with open(os.path.join(site, "index.html"), "w", encoding="utf-8") as f:
+            f.write("<html>ok</html>")
+        self.amb = {"ESCALA_GERAL_DADOS": os.path.join(self.dir, "dados"), "ESCALA_GERAL_SITE": site,
+                    "ESCALA_GERAL_CONTAS_LIBERADAS": DONO, "ESCALA_GERAL_SHA": "abc1234"}
+        self.app = eg.Aplicacao(self.amb)
+        self.app.saida = envio.Saida(os.path.join(self.dir, "dados", "saida.jsonl"), {}, cliente_fabrica=lambda: self.falso)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), eg.criar_manipulador(self.app))
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.porta = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def pedir(self, metodo, caminho, corpo=None, cookie=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        cab = {"Content-Type": "application/json"}
+        if cookie:
+            cab["Cookie"] = cookie
+        c.request(metodo, caminho, body=json.dumps(corpo) if corpo is not None else None, headers=cab)
+        r = c.getresponse()
+        dados = r.read()
+        biscoito = r.getheader("Set-Cookie")
+        tipo = r.getheader("Content-Type") or ""
+        c.close()
+        return r.status, (json.loads(dados) if tipo.startswith("application/json") else dados), biscoito
+
+    def entrar(self, tel):
+        codigos = []
+        original = self.app.codigos.gerar
+        self.app.codigos.gerar = lambda t, agora=None: codigos.append(original(t)) or codigos[-1]
+        self.assertEqual(self.pedir("POST", "/api/auth/codigo", {"telefone": tel})[0], 200)
+        st, _, biscoito = self.pedir("POST", "/api/auth/entrar", {"telefone": tel, "codigo": codigos[-1]})
+        self.assertEqual(st, 200)
+        return biscoito.split(";")[0]
+
+    def test_versao_expoe_sha(self):
+        st, r, _ = self.pedir("GET", "/api/versao")
+        self.assertEqual((st, r["sha"]), (200, "abc1234"))
+
+    def test_site_e_servido_e_caminho_maldoso_nao(self):
+        self.assertEqual(self.pedir("GET", "/")[0], 200)
+        self.assertEqual(self.pedir("GET", "/escala-geral/../../etc/passwd")[0], 404)
+
+    def test_sem_sessao_401(self):
+        self.assertEqual(self.pedir("GET", "/api/orgs")[0], 401)
+
+    def test_numero_desconhecido_nao_recebe_codigo_e_resposta_e_igual(self):
+        st, r, _ = self.pedir("POST", "/api/auth/codigo", {"telefone": "5511977776666"})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.app.saida.ler(), [])
+
+    def test_codigo_errado_401(self):
+        self.pedir("POST", "/api/auth/codigo", {"telefone": DONO})
+        self.assertEqual(self.pedir("POST", "/api/auth/entrar", {"telefone": DONO, "codigo": "12345x"})[0], 401)
+
+    def test_codigo_nao_fica_no_registro(self):
+        self.entrar(DONO)
+        registros = self.app.saida.ler()
+        self.assertEqual(registros[0]["tipo"], "codigo")
+        self.assertNotRegex(registros[0]["texto"], r"\d{6}")
+
+    def test_fluxo_completo_e_isolamento_pela_api(self):
+        dono = self.entrar(DONO)
+        st, r, _ = self.pedir("POST", "/api/orgs", {"nome": "Equipe de Plantão", "tipo": "saude"}, dono)
+        self.assertEqual(st, 200)
+        oid = r["organizacao"]["id"]
+        for modelo in ("plantao-24h", "equipe-trabalho"):
+            self.assertEqual(self.pedir("POST", f"/api/orgs/{oid}/escalas", {"modelo": modelo}, dono)[0], 200)
+        st, r, _ = self.pedir("GET", f"/api/orgs/{oid}", None, dono)
+        self.assertEqual(len(r["escalas"]), 2)
+        # outra organização, outro administrador
+        org_b = self.app.armazem.criar_org("Outra", "outro", "America/Sao_Paulo", "5511933334444", org_id="outra")
+        self.app.armazem.criar_escala("outra", "Secreta", "vazio", modelos.config_do_modelo("vazio", "x"), esc_id="secreta")
+        self.assertEqual(self.pedir("GET", "/api/orgs/outra", None, dono)[0], 404)
+        self.assertEqual(self.pedir("GET", "/api/orgs/outra/cadastro", None, dono)[0], 404)
+        self.assertEqual(self.pedir("PUT", "/api/orgs/outra/cadastro", {"pessoas": []}, dono)[0], 404)
+        self.assertEqual(self.pedir("POST", "/api/orgs/outra/escalas/secreta/publicar",
+                                    {"arquivo": "blocos.json", "conteudo": {"versao": 1, "blocos": []}}, dono)[0], 404)
+        nomes = [o["id"] for o in self.pedir("GET", "/api/orgs", None, dono)[1]["organizacoes"]]
+        self.assertEqual(nomes, [oid])
+        del org_b
+
+    def test_testar_publicacao_nao_muda_o_publico(self):
+        dono = self.entrar(DONO)
+        oid = self.pedir("POST", "/api/orgs", {"nome": "Org Teste"}, dono)[1]["organizacao"]["id"]
+        eid = self.pedir("POST", f"/api/orgs/{oid}/escalas", {"modelo": "eventos"}, dono)[1]["escala"]["id"]
+        novo = {"versao": 1, "blocos": [{"id": "b", "inicio": "2027-01-01", "fim": "2027-01-02", "turnos": []}]}
+        st, r, _ = self.pedir("POST", f"/api/orgs/{oid}/escalas/{eid}/publicar", {"arquivo": "blocos.json", "conteudo": novo, "testar": True}, dono)
+        self.assertTrue(r["testar"])
+        self.assertEqual(self.pedir("GET", f"/api/publico/{oid}/{eid}/blocos.json")[1]["blocos"], [])
+        self.assertEqual(self.pedir("GET", f"/api/orgs/{oid}/escalas/{eid}/previa/blocos.json", None, dono)[1], novo)
+        self.pedir("POST", f"/api/orgs/{oid}/escalas/{eid}/publicar", {"arquivo": "blocos.json", "conteudo": novo}, dono)
+        self.assertEqual(self.pedir("GET", f"/api/publico/{oid}/{eid}/blocos.json")[1], novo)
+
+    def test_demo_entra_sem_codigo_ve_mensagens_e_reinicia(self):
+        semente.reiniciar_demonstracao(self.app.armazem, porteiros=PORTEIROS_FIXO)
+        st, _, biscoito = self.pedir("POST", "/api/demo/entrar")
+        demo = biscoito.split(";")[0]
+        orgs = [o["id"] for o in self.pedir("GET", "/api/orgs", None, demo)[1]["organizacoes"]]
+        self.assertIn("demo-hospital-exemplo", orgs)
+        st, r, _ = self.pedir("POST", "/api/orgs/demo-hospital-exemplo/escalas/enfermagem/agenda/simular",
+                              {"quando": f"{dt.date.today().replace(day=1).isoformat()}T18:00"}, demo)
+        self.assertEqual(st, 200)
+        st, r, _ = self.pedir("GET", "/api/demo/mensagens")
+        self.assertEqual(st, 200)
+        mes = (dt.date.today().replace(day=1)).strftime("%Y-%m")
+        st, png, _ = self.pedir("GET", f"/api/orgs/demo-hospital-exemplo/escalas/enfermagem/imagem?mes={mes}", None, demo)
+        self.assertEqual(png[:4], b"\x89PNG")
+        self.assertEqual(self.pedir("POST", "/api/demo/reiniciar")[0], 200)
+
+    def test_previa_e_sugestao_de_mensagem(self):
+        semente.reiniciar_demonstracao(self.app.armazem, porteiros=PORTEIROS_FIXO)
+        demo = self.pedir("POST", "/api/demo/entrar")[2].split(";")[0]
+        esc = self.pedir("GET", "/api/orgs/demo-hospital-exemplo/escalas/enfermagem", None, demo)[1]["escala"]
+        lem = next(l for l in esc["lembretes"] if l["id"] == "vespera")
+        st, r, _ = self.pedir("POST", "/api/orgs/demo-hospital-exemplo/escalas/enfermagem/mensagens/previa", {"lembrete": lem}, demo)
+        self.assertTrue(r["ok"] and r["exemplos"])
+        st, r, _ = self.pedir("POST", "/api/orgs/demo-hospital-exemplo/escalas/enfermagem/mensagens/sugerir",
+                              {"objetivo": "lembrar com tom formal", "cobertura": "turno"}, demo)
+        self.assertEqual((st, r["erros"]), (200, []))
+
+    def test_origem_estranha_e_recusada(self):
+        self.app.origem = "https://escalas.exemplo"
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        c.request("POST", "/api/auth/codigo", body="{}", headers={"Content-Type": "application/json", "Origin": "https://mal.exemplo"})
+        self.assertEqual(c.getresponse().status, 403)
+        c.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

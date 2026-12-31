@@ -1,0 +1,29 @@
+#!/bin/sh
+# Implantação do servidor do escala-geral na VPS (SOL-20261229-83). Roda NA VPS, como root:
+#   sh /opt/escala-geral/app/servidor/implantar.sh <sha>
+# Serviço, porta, dados, configuração e agendador PRÓPRIOS — nada da escala dos porteiros
+# (/root/escala_lembrete, escala-admin) é lido para escrita ou reiniciado aqui.
+set -eu
+SHA="${1:?informe o commit}"
+BASE=/opt/escala-geral
+APP=$BASE/app
+mkdir -p "$BASE/dados"
+chmod 700 "$BASE" "$BASE/dados"
+if [ ! -d "$APP/.git" ]; then
+  git clone -q https://github.com/flaviocom/escala-geral.git "$APP"
+fi
+git -C "$APP" fetch -q origin
+git -C "$APP" checkout -q --detach "$SHA"
+test -f "$APP/servidor/.env" || { echo "falta $APP/servidor/.env (copie de servidor/env.exemplo)"; exit 1; }
+chmod 600 "$APP/servidor/.env"
+sed -i "s/^ESCALA_GERAL_SHA=.*/ESCALA_GERAL_SHA=$SHA/" "$APP/servidor/.env"
+grep -q '^ESCALA_GERAL_SHA=' "$APP/servidor/.env" || echo "ESCALA_GERAL_SHA=$SHA" >> "$APP/servidor/.env"
+cp "$APP/servidor/escala-geral.service" /etc/systemd/system/escala-geral.service
+cp "$APP/servidor/traefik-escala-geral.yml" /opt/traefik/dynamic/escala-geral.yml
+LINHA='*/2 * * * * cd /opt/escala-geral/app && umask 077 && /usr/bin/python3 -B servidor/escala_geral.py --agendador >> /opt/escala-geral/agendador.log 2>&1'
+( crontab -l 2>/dev/null | grep -v 'escala-geral/app' ; echo "$LINHA" ) | crontab -
+systemctl daemon-reload
+systemctl enable -q escala-geral
+systemctl restart escala-geral
+sleep 2
+systemctl is-active escala-geral

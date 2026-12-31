@@ -8,6 +8,31 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 🚀 31/12/2026 — produto com várias organizações e escalas (SOL-20261229-83, entrega 1)
+
+O escala-geral agora tem um servidor próprio em **https://escalas.charmway.com.br**. A página
+inicial apresenta o produto. A demonstração (`#/demo`) traz três organizações de exemplo, permite
+reiniciar os dados e mostra as mensagens simuladas. O painel (`#/admin`) usa entrada por código no
+WhatsApp, com sessão de 30 dias. Cada escala tem um link público (`#/e/<org>/<escala>`). O site
+antigo no GitHub Pages segue igual: mesmos arquivos, mesmo `#/admin` por token.
+
+Entraram desta vez: várias organizações isoladas (404 cruzado), cadastro unificado com telefone só
+no servidor, modelos prontos de escala, "Testar publicação" com prévia, editor de mensagens por
+objetivo com sugestão e prévia, véspera às 18h, resumo de segunda às 8h, imagem do mês no grupo
+com prévia e opção de cancelar, aviso de alteração com 5 minutos de espera e silêncio entre 22h e
+6h, e a trava de envio (só o número do dono passa; demonstração sempre simulada). O motor versão
+3, a auditoria estatística anual e a trava da documentação contra os números do motor ficam para
+a **entrega 2**.
+
+- Arquitetura: [`docs/produto/ARQUITETURA.md`](docs/produto/ARQUITETURA.md) · Implantação e
+  operação: [`docs/produto/IMPLANTACAO.md`](docs/produto/IMPLANTACAO.md) · Guia:
+  [`docs/produto/GUIA_DE_USO.md`](docs/produto/GUIA_DE_USO.md) · Matriz de melhorias:
+  [`docs/produto/MATRIZ_DE_MELHORIAS.md`](docs/produto/MATRIZ_DE_MELHORIAS.md)
+- Testes: 435 do site/motor (vitest) + 54 do servidor (`npm run servidor:teste`); gate com 27 passos
+  verde; CI nova em [`.github/workflows/testes.yml`](.github/workflows/testes.yml).
+- Escala dos porteiros: nada foi alterado no serviço, no cron, nos dados nem na configuração deles
+  (conferido só por leitura).
+
 ## ✅ 02/09/2026 — gate e portabilidade corrigidos
 
 O fork herdava 32 passos, incluindo handoffs e solicitações próprios da operação da Escala de

@@ -30,7 +30,12 @@ import type { Configuracao, Pessoa } from '../dominio/tipos'
  * 🔴 Mesma correção de `cofre.ts` — a chave era cravada como `'escala-porteiros:rascunho:v1'` e
  * colidia entre repositórios servidos na mesma origem (`flaviocom.github.io`). Ver o comentário lá.
  */
-const CHAVE = `${import.meta.env.BASE_URL}:rascunho:v1`
+let escopo = ""
+/** Cada escala do produto guarda o próprio rascunho (SOL-20261229-83): `org/escala`. */
+export function definirEscopoRascunho(valor: string): void {
+  escopo = valor
+}
+const chave = () => `${import.meta.env.BASE_URL}:rascunho:v1${escopo ? `:${escopo}` : ""}`
 
 export interface Rascunho {
   de: string
@@ -53,7 +58,7 @@ export interface Rascunho {
  */
 export function lerRascunho(): Rascunho | null {
   try {
-    const cru = localStorage.getItem(CHAVE)
+    const cru = localStorage.getItem(chave())
     if (!cru) return null
     const r = JSON.parse(cru) as Partial<Rascunho>
     // Rascunho de uma versão anterior, ou corrompido, não derruba a tela: é ignorado.
@@ -68,7 +73,7 @@ export function lerRascunho(): Rascunho | null {
 
 export function gravarRascunho(r: Omit<Rascunho, 'em'>): void {
   try {
-    localStorage.setItem(CHAVE, JSON.stringify({ ...r, em: new Date().toISOString() }))
+    localStorage.setItem(chave(), JSON.stringify({ ...r, em: new Date().toISOString() }))
   } catch {
     /* preferência não guardada — a tela continua funcionando exatamente igual */
   }
@@ -76,7 +81,7 @@ export function gravarRascunho(r: Omit<Rascunho, 'em'>): void {
 
 export function limparRascunho(): void {
   try {
-    localStorage.removeItem(CHAVE)
+    localStorage.removeItem(chave())
   } catch {
     /* idem */
   }

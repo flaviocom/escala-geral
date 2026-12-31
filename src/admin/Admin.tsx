@@ -17,6 +17,7 @@ import { clsx } from 'clsx'
 import { abrirCofre, apagarCofre, cofreExiste, exportarCofre, gravarCofre, importarCofre, type Segredos } from './cofre'
 import { baixarPacoteManual, COMO_CRIAR_O_TOKEN, conferirToken, DESTINOS, historicoPublicacoes, lerDadosNoCommit, publicarDados, reverterPara, type Publicacao } from './github'
 import { completarConfig, retratoPublicado, type ConfigLida, type DadosPublicados } from '../dados/carregar'
+import { destinoServidor } from './destino-servidor'
 import type { ArquivoBlocos, ArquivoPessoas, Bloco, Configuracao, EventoSemEscala, Pessoa, TipoTurno, Turno } from '../dominio/tipos'
 import { ROTULO_TURNO } from '../dominio/tipos'
 import { idDoNome } from '../utils/nomes'
@@ -455,7 +456,8 @@ export const Admin: React.FC<{ dados: DadosPublicados }> = ({ dados: dadosInicia
   const rascunhoInicial = useMemo(() => lerRascunho(), [])
 
   const [dados, setDados] = useState<DadosPublicados>(dadosIniciais)
-  const [segredos, setSegredos] = useState<Segredos | null>(null)
+  // No servidor do produto a sessão já foi aberta pelo código do WhatsApp: não há cofre nem token.
+  const [segredos, setSegredos] = useState<Segredos | null>(() => (destinoServidor() ? { tokenGitHub: '' } : null))
   const [aba, setAba] = useState<Aba>('elenco')
   const [pessoas, setPessoas] = useState<Pessoa[]>(
     () => (rascunhoInicial?.pessoas ?? dados.pessoas).map((p) => ({ ...p, restricoes: { ...p.restricoes } })),
@@ -2811,6 +2813,41 @@ const AbaPublicar: React.FC<{
     })
   }, [blocoNovo, dados.blocos, pessoas, config])
 
+  const servidor = destinoServidor()
+  /** Um caminho só para gravar: o servidor do produto (sessão) ou o GitHub (token), nesta ordem. */
+  const gravar = (arquivo: string, conteudo: unknown, mensagem: string) =>
+    servidor ? servidor.publicar(arquivo, conteudo, mensagem, false) : publicarDados(segredos.tokenGitHub, arquivo, conteudo, mensagem)
+
+  /**
+   * "Testar publicação" (SOL-20261229-83): grava a PRÉVIA no servidor — o público não muda — e
+   * devolve o link da prévia. É o passo rascunho → prévia → publicação dos porteiros, genérico.
+   */
+  const testarPublicacao = async () => {
+    if (!servidor) return
+    setOcupado(true)
+    setResultado(null)
+    try {
+      const passos: string[] = []
+      const arquivos: [string, unknown][] = [['pessoas.json', { versao: 1, pessoas }], ['config.json', config]]
+      if (blocoNovo) arquivos.push(['blocos.json', { versao: 1, blocos: blocosParaPublicar }])
+      let link = ''
+      let ok = true
+      for (const [arquivo, conteudo] of arquivos) {
+        const r = await servidor.publicar(arquivo, conteudo, 'teste de publicação', true)
+        ok = ok && r.ok
+        if (r.link) link = r.link
+        passos.push(r.ok
+          ? `✅ ${arquivo} conferido${r.afetados ? ` · ${r.afetados} pessoa(s) receberiam aviso de alteração` : ''}`
+          : `🔴 ${arquivo}: ${r.erro}`)
+      }
+      setResultado({ ok, texto: `${passos.join('\n')}\n\n${ok ? `Nada foi para o ar. Prévia: ${link}` : 'Corrija o que está em vermelho antes de publicar.'}` })
+    } catch (e) {
+      setResultado({ ok: false, texto: `🔴 O teste não terminou: ${e instanceof Error ? e.message : String(e)}` })
+    } finally {
+      setOcupado(false)
+    }
+  }
+
   const publicar = async () => {
     if (relatorio && !relatorio.aprovada) return
     if (!tomarGravacao('publicação')) {
@@ -2849,7 +2886,7 @@ const AbaPublicar: React.FC<{
     // idempotente e regrava as duas pastas.
     const gravados: string[] = []
 
-    const rp = await publicarDados(segredos.tokenGitHub, 'pessoas.json', { versao: 1, pessoas }, 'atualiza o elenco e as restrições')
+    const rp = await gravar('pessoas.json', { versao: 1, pessoas }, 'atualiza o elenco e as restrições')
     passos.push(rp.ok ? '✅ elenco publicado' : `🔴 elenco: ${rp.erro}`)
     gravados.push(...rp.commits.map((c) => c.caminho))
     tudoOk = tudoOk && rp.ok
@@ -2865,7 +2902,7 @@ const AbaPublicar: React.FC<{
     // Só publica se MUDOU: commit sem mudança polui o histórico que o Flavio usa para reverter.
     const configMudou = JSON.stringify(config) !== JSON.stringify(dados.config)
     if (configMudou && tudoOk) {
-      const rc = await publicarDados(segredos.tokenGitHub, 'config.json', config, 'atualiza a configuração da escala')
+      const rc = await gravar('config.json', config, 'atualiza a configuração da escala')
       passos.push(rc.ok ? '✅ configuração publicada' : `🔴 configuração: ${rc.erro}`)
       gravados.push(...rc.commits.map((c) => c.caminho))
       tudoOk = tudoOk && rc.ok
@@ -2873,8 +2910,7 @@ const AbaPublicar: React.FC<{
     }
 
     if (blocoNovo && tudoOk) {
-      const rb = await publicarDados(
-        segredos.tokenGitHub,
+      const rb = await gravar(
         'blocos.json',
         { versao: 1, blocos: blocosParaPublicar },
         `escala de ${formatarBR(blocoNovo.inicio)} a ${formatarBR(blocoNovo.fim)}`,
@@ -2974,7 +3010,7 @@ const AbaPublicar: React.FC<{
 
   const impedido = publicacaoImpedida(relatorio, perda) || !buraco.ok
   /** Sem token, publicar pela tela não existe — e o motivo aparece, em vez de um botão morto. */
-  const semToken = !segredos.tokenGitHub
+  const semToken = !servidor && !segredos.tokenGitHub
 
   return (
     <>
@@ -3047,7 +3083,16 @@ const AbaPublicar: React.FC<{
             {ocupado ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
             {ocupado ? 'Publicando…' : 'Publicar'}
           </button>
-          <button title="Baixa os arquivos e o guia com os dois endereços — dá para publicar sem token nenhum"
+          {servidor && (
+            <button title="Confere tudo e grava só a prévia: o link público não muda até você clicar em Publicar"
+              onClick={testarPublicacao}
+              disabled={ocupado || impedido || gravando !== null}
+              className="px-4 py-2.5 border border-indigo-300 text-indigo-700 rounded-xl text-sm font-bold hover:bg-indigo-50 disabled:opacity-50 flex items-center gap-2"
+            >
+              <CheckCircle className="w-4 h-4" /> Testar publicação
+            </button>
+          )}
+          {!servidor && <button title="Baixa os arquivos e o guia com os dois endereços — dá para publicar sem token nenhum"
             onClick={() =>
               baixarPacoteManual([
                 { nome: 'pessoas.json', dados: { versao: 1, pessoas } },
@@ -3057,7 +3102,7 @@ const AbaPublicar: React.FC<{
             className="px-4 py-2.5 border border-gray-300 rounded-xl text-sm font-semibold text-gray-700 hover:bg-gray-50 flex items-center gap-2"
           >
             <Download className="w-4 h-4" /> Baixar para publicar à mão
-          </button>
+          </button>}
         </div>
 
         {/*
@@ -3071,7 +3116,7 @@ const AbaPublicar: React.FC<{
           escondido — é o único caminho de publicação que ela tem. Quem tem token acha o bloco
           recolhido, onde ele não estorva.
         */}
-        <details open={semToken} className={clsx('mt-4 rounded-xl border', semToken ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50')}>
+        {!servidor && <details open={semToken} className={clsx('mt-4 rounded-xl border', semToken ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50')}>
           <summary className="cursor-pointer px-4 py-3 text-sm font-bold text-gray-700 select-none">
             {semToken ? 'Você entrou sem token — publique assim, em duas paradas' : 'Publicar sem token — as duas paradas'}
           </summary>
@@ -3102,9 +3147,9 @@ const AbaPublicar: React.FC<{
               O guia baixado repete isso, para quando você estiver no computador sem esta tela aberta.
             </p>
           </div>
-        </details>
+        </details>}
 
-        <LevarParaOutroAparelho />
+        {!servidor && <LevarParaOutroAparelho />}
 
         {resultado && (
           <div className={clsx('mt-4 p-4 rounded-xl border text-sm whitespace-pre-wrap', resultado.ok ? 'bg-green-50 border-green-200 text-green-900' : 'bg-red-50 border-red-200 text-red-900')}>
@@ -3113,13 +3158,13 @@ const AbaPublicar: React.FC<{
         )}
       </Cartao>
 
-      <Historico
+      {!servidor && <Historico
         segredos={segredos}
         dados={dados}
         aoReverter={aoReverter}
         tomarGravacao={tomarGravacao}
         soltarGravacao={soltarGravacao}
-      />
+      />}
     </>
   )
 }
