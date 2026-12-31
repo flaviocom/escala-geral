@@ -53,12 +53,15 @@ def turnos_da_pessoa(por_data, pid, inicio, fim):
 
 
 def diferencas(blocos_antes, blocos_depois, hoje_iso):
-    """{pessoa: {"entrou": [turno], "saiu": [turno]}} só para turnos de HOJE em diante."""
+    """{pessoa: {"entrou": [turno], "saiu": [turno]}} só para turnos de HOJE em diante e DENTRO do
+    período que já estava publicado. Estender a escala para meses novos, ou a primeira publicação,
+    não é "alteração": ninguém tinha sido avisado daqueles dias (achado da prova ao vivo, 31/12/2026)."""
     a, d = turnos_por_data(blocos_antes), turnos_por_data(blocos_depois)
+    janelas = [(b["inicio"], b["fim"]) for b in (blocos_antes or {}).get("blocos", []) if b.get("turnos")]
     def mapa(por_data):
         m = {}
         for data, ts in por_data.items():
-            if data < hoje_iso:
+            if data < hoje_iso or not any(i <= data <= f for i, f in janelas):
                 continue
             for t in ts:
                 for p in t.get("pessoas", []):

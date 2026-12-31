@@ -27,8 +27,9 @@ a **entrega 2**.
 - Arquitetura: [`docs/produto/ARQUITETURA.md`](docs/produto/ARQUITETURA.md) · Implantação e
   operação: [`docs/produto/IMPLANTACAO.md`](docs/produto/IMPLANTACAO.md) · Guia:
   [`docs/produto/GUIA_DE_USO.md`](docs/produto/GUIA_DE_USO.md) · Matriz de melhorias:
-  [`docs/produto/MATRIZ_DE_MELHORIAS.md`](docs/produto/MATRIZ_DE_MELHORIAS.md)
-- Testes: 435 do site/motor (vitest) + 54 do servidor (`npm run servidor:teste`); gate com 27 passos
+  [`docs/produto/MATRIZ_DE_MELHORIAS.md`](docs/produto/MATRIZ_DE_MELHORIAS.md) · Prova ao vivo:
+  [`docs/produto/PROVA_AO_VIVO.md`](docs/produto/PROVA_AO_VIVO.md)
+- Testes: 435 do site/motor (vitest) + 55 do servidor (`npm run servidor:teste`); gate com 27 passos
   verde; CI nova em [`.github/workflows/testes.yml`](.github/workflows/testes.yml).
 - Escala dos porteiros: nada foi alterado no serviço, no cron, nos dados nem na configuração deles
   (conferido só por leitura).

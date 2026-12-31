@@ -349,6 +349,15 @@ class TestAgendador(Base):
         self.assertTrue(rel and all(x["estado"] == "simulado" for x in rel))
         self.assertFalse(os.path.exists(os.path.join(self.dir, "registro-agendador.json")))
 
+    def test_primeira_publicacao_e_meses_novos_nao_sao_alteracao(self):
+        oid, ids = self.org_com_escala()
+        atual = self.a.publicado(oid, "plantao", "blocos.json")
+        self.assertEqual(ag.diferencas({"versao": 1, "blocos": []}, atual, "2027-01-01"), {})
+        cfg = self.a.publicado(oid, "plantao", "config.json")
+        mais = semente.bloco_de_rodizio(cfg, ids, dt.date(2027, 3, 1), dt.date(2027, 3, 31), "b2")
+        estendida = {"versao": 1, "blocos": atual["blocos"] + mais["blocos"]}
+        self.assertEqual(ag.diferencas(atual, estendida, "2027-01-01"), {})
+
     def test_passado_nao_gera_aviso_de_alteracao(self):
         oid, ids = self.org_com_escala()
         antes = self.a.publicado(oid, "plantao", "blocos.json")
@@ -406,6 +415,7 @@ class TestHTTP(Base):
                     "ESCALA_GERAL_CONTAS_LIBERADAS": DONO, "ESCALA_GERAL_SHA": "abc1234"}
         self.app = eg.Aplicacao(self.amb)
         self.app.saida = envio.Saida(os.path.join(self.dir, "dados", "saida.jsonl"), {}, cliente_fabrica=lambda: self.falso)
+        self.app.porteiros_semente = PORTEIROS_FIXO
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), eg.criar_manipulador(self.app))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.porta = self.srv.server_address[1]

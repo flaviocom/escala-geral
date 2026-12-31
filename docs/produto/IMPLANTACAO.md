@@ -13,6 +13,7 @@ Esta tabela descreve só a infraestrutura que já existia. A implantação não 
 | Máquina | a VPS compartilhada, a mesma da Evolution e do Traefik |
 | Serviço | systemd `escala-geral`, ouvindo em `172.19.0.1:18790` (ponte interna do Docker) |
 | HTTPS | Traefik, arquivo `/opt/traefik/dynamic/escala-geral.yml`, certificado Let's Encrypt |
+| Firewall | regra `ufw` na interface `docker_gwbridge` para a porta 18790, igual à do `escala-admin` (sem ela o Traefik devolve 504; medido em 31/12/2026) |
 | Código | `/opt/escala-geral/app`, um clone do repositório público fixado num commit |
 | Dados | `/opt/escala-geral/dados` (chmod 700): organizações, sessões, registros e `saida.jsonl` |
 | Configuração | `/opt/escala-geral/app/servidor/.env` (chmod 600). Os nomes estão em [`servidor/env.exemplo`](../../servidor/env.exemplo) |

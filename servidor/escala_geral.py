@@ -105,6 +105,7 @@ class Aplicacao:
         self.site = os.path.abspath(ambiente["ESCALA_GERAL_SITE"])
         self.liberadas = {arm.digitos(t) for t in (ambiente.get("ESCALA_GERAL_CONTAS_LIBERADAS") or "").split(",") if arm.digitos(t)}
         self._ultimo_reinicio = 0.0
+        self.porteiros_semente = None  # teste injeta um retrato fixo; produção lê o site público (com cache)
         self.rotas = [
             ("GET", r"/api/versao", self.versao, False),
             ("GET", r"/api/modelos", self.catalogo, False),
@@ -193,7 +194,7 @@ class Aplicacao:
     def demo_entrar(self, req, **_):
         if not self.armazem.orgs_do_telefone(DEMO_TELEFONE, demo=True):
             import semente
-            semente.reiniciar_demonstracao(self.armazem)
+            semente.reiniciar_demonstracao(self.armazem, porteiros=self.porteiros_semente)
         req.cookie_novo = self.armazem.criar_sessao(DEMO_TELEFONE, demo=True)
         return {"ok": True, "demo": True}
 
@@ -202,7 +203,7 @@ class Aplicacao:
             raise ErroRequisicao(429, "a demonstração acabou de ser reiniciada; espere alguns segundos")
         self._ultimo_reinicio = time.time()
         import semente
-        semente.reiniciar_demonstracao(self.armazem)
+        semente.reiniciar_demonstracao(self.armazem, porteiros=self.porteiros_semente)
         demos = {o for o in self.armazem.ids_orgs() if self.armazem.org(o).get("demo")}
         return {"ok": True, "organizacoes": sorted(demos)}
 
