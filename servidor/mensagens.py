@@ -241,6 +241,9 @@ def erros_do_lembrete(lembrete):
         erros.append("antecedência deve ficar entre 0 e 14 dias")
     if not _hora_valida(lembrete.get("hora")):
         erros.append("horário inválido (use HH:MM)")
+    elif not "06:00" <= lembrete["hora"] <= "21:59" and cobertura != "alteracao":
+        # Silêncio das 22h às 6h (SOL-20261231-64): lembrete marcado nessa faixa nunca sairia.
+        erros.append("horário entre 06:00 e 21:59 (das 22h às 6h nada automático é enviado)")
     modelo = lembrete.get("modelo")
     if not isinstance(modelo, dict):
         erros.append("modelo ausente")

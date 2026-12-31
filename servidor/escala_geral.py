@@ -11,8 +11,10 @@ Ambiente (nomes; valores ficam no arquivo `.env` do serviço, fora do repositór
   ESCALA_GERAL_HOST / _PORTA    onde escutar (padrão 127.0.0.1:18790)
   ESCALA_GERAL_ORIGEM           https://… público (cookie Secure, conferência de Origin, links)
   ESCALA_GERAL_SHA              commit publicado (exposto em /api/versao)
-  ESCALA_GERAL_CONTAS_LIBERADAS telefones que podem entrar e criar a primeira organização
-  ESCALA_GERAL_ENVIO, ESCALA_GERAL_DESTINOS_PERMITIDOS, ESCALA_GERAL_REDIRECIONAR — ver envio.py
+  ESCALA_GERAL_ENVIO            simulado (padrão) | real — ver envio.py
+  ESCALA_GERAL_LIMITE_DIARIO    mensagens por organização por dia (padrão 300) — ver envio.py
+  Login aberto (DEC-20261231-08): qualquer número recebe o código e cria a sua organização; os
+  limites de pedido de código por número e por origem estão em `Codigos`.
   EVOLUTION_API_URL, EVOLUTION_INSTANCE, EVOLUTION_API_KEY_ARQUIVO, EVOLUTION_NUMERO_SUFIXO
   LITELLM_KEY_ARQUIVO (opcional) — sugestão de texto pelo motor; sem ele, sugestão por regras
 """
@@ -47,6 +49,9 @@ from armazem import ErroRequisicao  # noqa: E402
 COOKIE = "eg_sessao"
 VIDA_CODIGO_S = 5 * 60
 MAX_PEDIDOS_CODIGO = 3
+MAX_PEDIDOS_DIA = 10
+MAX_PEDIDOS_ORIGEM_HORA = 10
+MAX_PEDIDOS_SERVIDOR_HORA = 60
 MAX_TENTATIVAS = 5
 LIMITE_CORPO = 2 * 1024 * 1024
 DEMO_TELEFONE = "5511900000000"
@@ -61,18 +66,34 @@ def ambiente_do_servidor(base=None):
 
 
 class Codigos:
-    """Código de 6 dígitos: só o hash fica na memória; 5 min; 3 pedidos/15 min; 5 tentativas."""
+    """Código de 6 dígitos: só o hash fica na memória; 5 min; 5 tentativas.
+
+    Limites de pedido (o login é aberto a qualquer número desde DEC-20261231-08):
+    por número, 3 em 15 min e 10 por dia; por origem (endereço de quem pede), 10 por hora;
+    no servidor inteiro, 60 por hora — protege a linha de WhatsApp contra disparo em massa."""
 
     def __init__(self):
         self.itens, self.trava = {}, threading.Lock()
+        self.por_origem, self.todos = {}, []
 
-    def gerar(self, tel, agora=None):
+    def gerar(self, tel, agora=None, origem=""):
         t = agora or time.time()
         with self.trava:
             item = self.itens.get(tel, {"pedidos": []})
-            item["pedidos"] = [p for p in item["pedidos"] if t - p < 15 * 60]
-            if len(item["pedidos"]) >= MAX_PEDIDOS_CODIGO:
-                raise ErroRequisicao(429, "muitos pedidos de código; espere alguns minutos")
+            item["pedidos"] = [p for p in item["pedidos"] if t - p < 24 * 3600]
+            if sum(1 for p in item["pedidos"] if t - p < 15 * 60) >= MAX_PEDIDOS_CODIGO:
+                raise ErroRequisicao(429, "muitos pedidos de código para este número; espere alguns minutos")
+            if len(item["pedidos"]) >= MAX_PEDIDOS_DIA:
+                raise ErroRequisicao(429, "limite diário de códigos para este número; tente amanhã")
+            if origem:
+                pedidos_origem = [p for p in self.por_origem.get(origem, []) if t - p < 3600]
+                if len(pedidos_origem) >= MAX_PEDIDOS_ORIGEM_HORA:
+                    raise ErroRequisicao(429, "muitos pedidos de código a partir desta conexão; espere uma hora")
+                self.por_origem[origem] = pedidos_origem + [t]
+            self.todos = [p for p in self.todos if t - p < 3600]
+            if len(self.todos) >= MAX_PEDIDOS_SERVIDOR_HORA:
+                raise ErroRequisicao(429, "muitos pedidos de código agora; tente em alguns minutos")
+            self.todos.append(t)
             codigo = f"{secrets.randbelow(1_000_000):06d}"
             item.update({"hash": hashlib.sha256(f"{tel}:{codigo}".encode()).hexdigest(), "expira": t + VIDA_CODIGO_S,
                          "erros": 0})
@@ -98,12 +119,12 @@ class Aplicacao:
     def __init__(self, ambiente):
         self.amb = ambiente
         self.armazem = arm.Armazem(ambiente["ESCALA_GERAL_DADOS"])
-        self.saida = envio.Saida(os.path.join(self.armazem.raiz, "saida.jsonl"), ambiente)
+        self.saida = envio.Saida(os.path.join(self.armazem.raiz, "saida.jsonl"), ambiente,
+                                 autorizador=self.armazem.motivo_destino)
         self.agendador = ag.Agendador(self.armazem, self.saida, ambiente.get("ESCALA_GERAL_ORIGEM", ""))
         self.codigos = Codigos()
         self.origem = (ambiente.get("ESCALA_GERAL_ORIGEM") or "").rstrip("/")
         self.site = os.path.abspath(ambiente["ESCALA_GERAL_SITE"])
-        self.liberadas = {arm.digitos(t) for t in (ambiente.get("ESCALA_GERAL_CONTAS_LIBERADAS") or "").split(",") if arm.digitos(t)}
         self._ultimo_reinicio = 0.0
         self.porteiros_semente = None  # teste injeta um retrato fixo; produção lê o site público (com cache)
         self.rotas = [
@@ -113,6 +134,8 @@ class Aplicacao:
             ("POST", r"/api/auth/entrar", self.entrar, False),
             ("GET", r"/api/auth/sessao", self.ver_sessao, False),
             ("POST", r"/api/auth/sair", self.sair, False),
+            ("GET", r"/api/receber/(?P<token>[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.pagina_receber, False),
+            ("POST", r"/api/receber/(?P<token>[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.mudar_receber, False),
             ("POST", r"/api/demo/entrar", self.demo_entrar, False),
             ("POST", r"/api/demo/reiniciar", self.demo_reiniciar, False),
             ("GET", r"/api/demo/mensagens", self.demo_mensagens, False),
@@ -161,13 +184,17 @@ class Aplicacao:
         tel = arm.digitos((corpo or {}).get("telefone"))
         if not tel:
             raise ErroRequisicao(400, "informe o número do WhatsApp com DDD")
-        conhecido = tel in self.liberadas or bool(self.armazem.orgs_do_telefone(tel, demo=False))
-        if conhecido:
-            codigo = self.codigos.gerar(tel)
-            self.saida.enviar("acesso", "codigo", tel, f"Código para entrar no escala-geral: {codigo}. "
+        # Login aberto (DEC-20261231-08): qualquer número recebe o código no PRÓPRIO WhatsApp, entra e
+        # cria a sua organização. Quem confirma o código prova que é dono daquele número.
+        codigo = self.codigos.gerar(tel, origem=getattr(req, "origem_ip", ""))
+        r = self.saida.enviar("acesso", "codigo", tel, f"Código para entrar no escala-geral: {codigo}. "
                               "Válido por 5 minutos. Não compartilhe.", texto_registro="Código de acesso (******)")
-        # A resposta é a mesma para número conhecido e desconhecido: não revela quem administra o quê.
-        return {"ok": True, "mensagem": "Se este número administra alguma organização, o código chegou no WhatsApp."}
+        if r["estado"] in ("falhou", "bloqueado"):
+            raise ErroRequisicao(503, "não foi possível enviar o código agora; tente de novo em instantes")
+        if r["estado"] == "simulado":
+            return {"ok": True, "simulado": True,
+                    "mensagem": "O envio real está desligado neste servidor: o código não sai pelo WhatsApp."}
+        return {"ok": True, "mensagem": "Enviamos um código de 6 dígitos para este WhatsApp. Ele vale por 5 minutos."}
 
     def entrar(self, req, corpo, **_):
         tel = arm.digitos((corpo or {}).get("telefone"))
@@ -282,7 +309,10 @@ class Aplicacao:
 
     def ver_cadastro(self, req, o, **_):
         self.armazem.exigir_acesso(req.sessao, o)
-        return self.armazem.cadastro(o)
+        cad = self.armazem.cadastro(o)
+        for p in cad.get("pessoas", []):
+            p["naoRecebe"] = self.saida.nao_receber.bloqueado(p.get("telefone"))
+        return cad
 
     def gravar_cadastro(self, req, o, corpo, **_):
         self.armazem.exigir_acesso(req.sessao, o)
@@ -416,7 +446,14 @@ class Aplicacao:
                 "enviados": list(reversed(self.saida.ler(lambda r: r.get("org") == o and r.get("escala") == e, 60))),
                 "pendencias": [{"pessoa": k.split("|", 1)[1], "entrou": len(v["entrou"]), "saiu": len(v["saiu"]),
                                 "desde": v.get("ultima")} for k, v in pend.items()],
-                "trava": {"modo": self.saida.modo, "permitidos": [f"****{s[-4:]}" for s in self.saida.sufixos]}}
+                "envio": self.resumo_envio(o)}
+
+    def resumo_envio(self, o):
+        org = self.armazem.org(o)
+        demo = bool(org.get("demo"))
+        return {"modo": "simulado" if demo else self.saida.modo, "demo": demo,
+                "limiteDiario": self.saida.limite_diario,
+                "usadasHoje": self.saida.usadas_hoje(o, org.get("fuso"))}
 
     def ensaio_agenda(self, req, o, e, corpo, **_):
         org = self.armazem.exigir_acesso(req.sessao, o)
@@ -449,16 +486,76 @@ class Aplicacao:
         return {"mensal": esc["mensal"]}
 
     def testar_envio(self, req, o, e, corpo, **_):
-        """Uma mensagem de teste, ao PRÓPRIO administrador logado. A trava de destino continua valendo."""
+        """Uma mensagem de teste ao administrador logado ou a UMA pessoa do cadastro desta organização.
+
+        O destino sai sempre do cadastro (o corpo indica só o identificador da pessoa): não há como
+        apontar um número qualquer, e a conferência de destino da `Saida` continua valendo."""
         org = self.armazem.exigir_acesso(req.sessao, o)
         esc = self.armazem.escala(o, e)
-        lem = next((l for l in esc.get("lembretes", []) if l.get("id") == (corpo or {}).get("lembrete")), None)
+        c = corpo or {}
+        lem = next((l for l in esc.get("lembretes", []) if l.get("id") == c.get("lembrete")), None)
         if not lem:
             raise ErroRequisicao(400, "lembrete não encontrado")
-        exemplos = self._amostra(o, e, esc, lem, None)
-        texto = "🧪 TESTE — " + (exemplos[0]["texto"] if exemplos else lem["modelo"]["texto"])
-        r = self.saida.enviar(o, "teste", req.sessao["telefone"], texto, demo=bool(org.get("demo")), escala_id=e)
+        destino, nome = req.sessao["telefone"], None
+        if c.get("pessoa"):
+            p = next((p for p in self.armazem.cadastro(o).get("pessoas", []) if p.get("id") == c["pessoa"]), None)
+            if not p:
+                raise ErroRequisicao(404, "pessoa não encontrada no cadastro")
+            if not p.get("telefone"):
+                raise ErroRequisicao(400, "esta pessoa não tem WhatsApp cadastrado")
+            destino, nome = p["telefone"], p.get("comoChamar") or p["nome"]
+        if nome:
+            # Para uma pessoa, o teste confirma o cadastro com o nome DELA (a amostra traria outra pessoa).
+            texto = (f"Olá, {nome}! Você está no cadastro da escala {esc['nome']} ({org['nome']}). "
+                     f"Os lembretes e avisos desta escala vão chegar neste WhatsApp.\n{self.link_publico(o, e)}")
+        else:
+            try:
+                exemplos = self._amostra(o, e, esc, lem, None)
+            except ErroRequisicao:
+                exemplos = []  # escala ainda sem turnos futuros: o teste usa o texto do modelo
+            texto = exemplos[0]["texto"] if exemplos else lem["modelo"]["texto"]
+        r = self.saida.enviar(o, "teste", destino, "🧪 TESTE — " + texto, demo=bool(org.get("demo")), escala_id=e,
+                              fuso=org.get("fuso"))
         return {"envio": r}
+
+    # ── não quero receber (opt-out) ───────────────────────────────────────────────────────────────
+    def _pagina(self, titulo, corpo_html):
+        html = ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'><meta name='robots' content='noindex'>"
+                f"<title>{titulo}</title><style>body{{font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;"
+                "padding:0 1rem;color:#0f172a}button{font-size:1rem;padding:.7rem 1.2rem;border-radius:.75rem;border:0;"
+                "background:#0f172a;color:#fff;cursor:pointer}button:hover{background:#334155}.s{color:#475569}</style>"
+                f"</head><body><h1>{titulo}</h1>{corpo_html}</body></html>")
+        return ("text/html; charset=utf-8", html.encode("utf-8"))
+
+    def pagina_receber(self, req, token, **_):
+        """GET só MOSTRA a página: a pré-visualização de link do WhatsApp faz GET e não pode descadastrar ninguém."""
+        tel = self.saida.nao_receber.telefone_do_token(token)
+        if not tel:
+            raise ErroRequisicao(404, "link inválido")
+        fora = self.saida.nao_receber.bloqueado(tel)
+        acao, botao = ("voltar", "Quero voltar a receber") if fora else ("sair", "Não quero mais receber")
+        situacao = ("Este número <strong>não recebe</strong> mensagens do escala-geral." if fora else
+                    "Este número <strong>recebe</strong> lembretes e avisos das escalas em que está cadastrado.")
+        return self._pagina("Mensagens do escala-geral", (
+            f"<p>WhatsApp {envio.mascarar_telefone(tel)}.</p><p>{situacao}</p>"
+            f"<form method='post'><input type='hidden' name='acao' value='{acao}'>"
+            f"<button type='submit' title='{botao}'>{botao}</button></form>"
+            "<p class='s'>Vale para todas as escalas. Códigos de acesso que você mesmo pedir continuam chegando.</p>"))
+
+    def mudar_receber(self, req, token, corpo, **_):
+        tel = self.saida.nao_receber.telefone_do_token(token)
+        if not tel:
+            raise ErroRequisicao(404, "link inválido")
+        acao = (corpo or {}).get("acao")
+        if acao not in ("sair", "voltar"):
+            raise ErroRequisicao(400, "ação inválida")
+        self.saida.nao_receber.marcar(tel, sair=acao == "sair")
+        if getattr(req, "formulario", False):
+            texto = ("Pronto: este número não recebe mais mensagens do escala-geral." if acao == "sair" else
+                     "Pronto: este número volta a receber as mensagens das escalas em que está cadastrado.")
+            return self._pagina("Preferência gravada", f"<p>{texto}</p><p class='s'><a href=''>Mudar de novo</a></p>")
+        return {"ok": True, "recebe": acao == "voltar"}
 
     # ── estático ──────────────────────────────────────────────────────────────────────────────────
     def arquivo_do_site(self, caminho):
@@ -496,7 +593,7 @@ def criar_manipulador(app):
             self.send_response(status)
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(dados)))
-            self.send_header("Cache-Control", "no-store" if tipo.startswith("application/json") or tipo == "image/png" else "public, max-age=300")
+            self.send_header("Cache-Control", "no-store" if tipo.startswith(("application/json", "text/html")) or tipo == "image/png" else "public, max-age=300")
             self._cabecalhos_comuns()
             for k, v in (extra or []):
                 self.send_header(k, v)
@@ -536,6 +633,10 @@ def criar_manipulador(app):
                 self.sessao = app.armazem.sessao(self.token) if self.token else None
                 self.consulta = parse_qs(partes.query)
                 self.cookie_novo = None
+                self.formulario = False
+                # O servidor só escuta na ponte interna: o endereço real vem do Traefik.
+                encaminhado = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+                self.origem_ip = encaminhado or self.headers.get("X-Real-Ip") or self.client_address[0]
                 if exige and not self.sessao:
                     return self._responder(401, {"erro": "entre de novo para continuar"})
                 corpo = None
@@ -543,10 +644,16 @@ def criar_manipulador(app):
                     tamanho = int(self.headers.get("Content-Length") or 0)
                     if tamanho > LIMITE_CORPO:
                         return self._responder(413, {"erro": "conteúdo grande demais"})
-                    try:
-                        corpo = json.loads(self.rfile.read(tamanho) or b"{}")
-                    except ValueError:
-                        return self._responder(400, {"erro": "conteúdo inválido"})
+                    bruto = self.rfile.read(tamanho) or b""
+                    if caminho.startswith("/api/receber/") and \
+                            (self.headers.get("Content-Type") or "").startswith("application/x-www-form-urlencoded"):
+                        self.formulario = True  # só a página "não quero receber" usa formulário
+                        corpo = {k: v[0] for k, v in parse_qs(bruto.decode("utf-8", "replace")).items()}
+                    else:
+                        try:
+                            corpo = json.loads(bruto or b"{}")
+                        except ValueError:
+                            return self._responder(400, {"erro": "conteúdo inválido"})
                 try:
                     r = funcao(self, corpo=corpo, **achou.groupdict())
                 except ErroRequisicao as erro:

@@ -8,6 +8,20 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 📤 31/12/2026, noite — envio real e cadastro liberados (SOL-20261231-64, DEC-20261231-08)
+
+Por decisão do Flavio (DEC-20261231-08, 19:52 SP), quem testar o produto entra com qualquer número,
+cria a sua organização, cadastra pessoas e manda mensagens reais. A trava "só 2614"
+(`ESCALA_GERAL_DESTINOS_PERMITIDOS`), o redirecionamento ao dono e a lista de contas liberadas
+saíram do código e do `.env` de produção. Agora recebe quem está no cadastro da própria organização
+(pessoa ativa, administrador ou grupo da escala); o número do dono é tratado como qualquer outro.
+Entraram: limites de pedido de código por número, por origem e no servidor; limite de 300 mensagens
+por organização por dia, mostrado na tela; link "não quero receber" no rodapé, com volta; silêncio
+das 22h às 6h para o que é automático; registro com `autorizacao` e `id` da mensagem. A
+demonstração continua simulada. Achado e corrigido: o agendador do cron lia uma pasta de dados
+vazia. A VPS dedicada fica para quando o Flavio decidir vender em escala (SOL-20261231-69).
+Detalhe: [`docs/produto/ENVIO_REAL.md`](docs/produto/ENVIO_REAL.md). Testes do servidor: 68.
+
 ## 🚀 31/12/2026 — produto com várias organizações e escalas (SOL-20261229-83, entrega 1)
 
 O escala-geral agora tem um servidor próprio em **https://escalas.charmway.com.br**. A página

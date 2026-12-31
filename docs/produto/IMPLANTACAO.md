@@ -44,12 +44,21 @@ systemctl is-active escala-geral
 tail -n 5 /opt/escala-geral/agendador.log               # uma linha JSON a cada 2 minutos
 ```
 
-## Liberar o envio real a terceiros (decisão do dono)
+## Envio real e acesso aberto (DEC-20261231-08)
 
-Hoje vale `ESCALA_GERAL_ENVIO=real` com `ESCALA_GERAL_DESTINOS_PERMITIDOS` contendo só o número do
-dono. Para liberar outro destino, acrescente o sufixo dele à lista e reinicie o serviço. Grupos
-continuam bloqueados enquanto nenhum identificador `@g.us` estiver liberado: essa liberação não
-existe no código e precisa de uma mudança revisada.
+Desde a SOL-20261231-64 vale `ESCALA_GERAL_ENVIO=real` sem lista de destinos: recebe quem está no
+cadastro da própria organização, e qualquer número entra pelo código. O `implantar.sh` apaga do
+`.env` as variáveis antigas (`ESCALA_GERAL_DESTINOS_PERMITIDOS`, `ESCALA_GERAL_REDIRECIONAR`,
+`ESCALA_GERAL_CONTAS_LIBERADAS`), que o código não lê mais. O limite diário por organização é
+`ESCALA_GERAL_LIMITE_DIARIO` (padrão 300). Para desligar todo envio real de uma vez, troque para
+`ESCALA_GERAL_ENVIO=simulado` e reinicie o serviço. Regras: [Envio real e acesso aberto](ENVIO_REAL.md).
+
+⚠️ **Agendador e pasta de dados.** O cron não herda o ambiente da unidade systemd. Até 31/12/2026 o
+agendador lia `servidor/dados` (vazia) e nunca via as organizações. Agora o `.env` traz
+`ESCALA_GERAL_DADOS` e `ESCALA_GERAL_ORIGEM`, e a linha do cron também fixa a pasta.
+
+**VPS dedicada:** esta fase usa a VPS atual. A migração para uma VPS só do escala-geral acontece
+quando o Flavio decidir vender em ampla escala (SOL-20261231-69).
 
 ## Reiniciar a demonstração
 

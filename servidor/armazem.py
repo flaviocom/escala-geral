@@ -217,6 +217,40 @@ class Armazem:
             raise ErroRequisicao(404, "organização não encontrada")
         return o
 
+    def motivo_destino(self, org, destino, escala=None):
+        """Por que `destino` pode receber mensagem DESTA organização — ou None (não recebe).
+
+        É a conferência que substituiu a lista branca de telefones (DEC-20261231-08): vale o cadastro
+        da própria organização, e nada de outra organização conta. Grupo só vale se estiver cadastrado
+        numa escala dela (na escala da mensagem, quando ela é informada)."""
+        try:
+            o = self.org(org)
+        except ErroRequisicao:
+            return None
+        alvo = str(destino or "").strip()
+        escalas = [escala] if escala else self.ids_escalas(org)
+        grupos = set()
+        for eid in escalas:
+            try:
+                g = str(self.escala(org, eid).get("grupo") or "").strip()
+            except ErroRequisicao:
+                continue
+            if g:
+                grupos.add(g)
+        if alvo.endswith("@g.us"):
+            return "grupo cadastrado na escala" if alvo in grupos else None
+        tel = digitos(alvo)
+        if not tel:
+            return None
+        if tel in grupos:
+            return "destino do grupo cadastrado na escala"
+        for p in self.cadastro(org).get("pessoas", []):
+            if p.get("telefone") == tel and p.get("ativo", True):
+                return "pessoa cadastrada na organização"
+        if any(a.get("telefone") == tel for a in o.get("admins", [])):
+            return "administrador da organização"
+        return None
+
     # ── cadastro (privado) ────────────────────────────────────────────────────────────────────────
     def cadastro(self, org):
         return ler_json(self.p_org(org, "cadastro.json"), {"versao": 1, "pessoas": []})

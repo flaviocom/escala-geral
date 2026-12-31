@@ -38,6 +38,8 @@ export interface Organizacao {
 export interface EscalaResumo { id: string; nome: string; modelo: string; versao: number; publicadaEm?: string; link: string; turnos: number }
 export interface PessoaCadastro {
   id?: string; nome: string; nomeCompleto: string; comoChamar: string; telefone: string; ativo: boolean; escalas: string[]
+  /** A própria pessoa pediu, pelo link do rodapé, para não receber mensagens (só leitura). */
+  naoRecebe?: boolean
 }
 export interface Modelo { texto: string; objetivo: string; tamanho: 'curto' | 'medio' | 'longo'; padrao: string | null; versao: number; historico: { texto: string; versao: number }[] }
 export interface Lembrete {
@@ -57,11 +59,13 @@ export interface Catalogo {
 export interface RegistroSaida {
   em: string; org: string; escala?: string; tipo: string; destino: string; texto: string; imagem: boolean
   estado: 'simulado' | 'bloqueado' | 'enviado' | 'falhou' | 'incerto'; motivo?: string
+  /** Por que o destino podia receber: pessoa cadastrada, administrador, grupo da escala ou código ao próprio número. */
+  autorizacao?: string
 }
 
 export const ROTULO_ESTADO: Record<RegistroSaida['estado'], string> = {
   simulado: 'Simulado (não saiu)',
-  bloqueado: 'Bloqueado pela trava',
+  bloqueado: 'Não saiu (bloqueado)',
   enviado: 'Enviado',
   falhou: 'Falhou',
   incerto: 'Incerto',

@@ -238,7 +238,7 @@ export const Entrar: React.FC<{ aoEntrar: () => void }> = ({ aoEntrar }) => {
 
   return (
     <div className="mx-auto mt-16 max-w-sm px-4">
-      <Cartao titulo="Entrar no painel" subtitulo="Use o número do WhatsApp de quem administra a organização.">
+      <Cartao titulo="Entrar no painel" subtitulo="Qualquer número de WhatsApp pode entrar: o código chega no próprio número e, na primeira vez, você cria a sua organização.">
         <div className="space-y-3">
           <label className="block text-sm font-medium text-slate-700">Número do WhatsApp (com DDD)
             <input inputMode="tel" autoComplete="tel" value={telefone} onChange={(e) => setTelefone(e.target.value)} disabled={etapa === 'codigo'}

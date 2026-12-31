@@ -1,22 +1,30 @@
-"""Saída de mensagens do escala-geral — com TRAVA no servidor (SOL-20261229-83).
+"""Saída de mensagens do escala-geral (SOL-20261229-83 · envio real liberado na SOL-20261231-64).
 
-Toda mensagem do produto (código de acesso, lembrete, resumo, aviso de alteração, imagem do mês)
+Toda mensagem do produto (código de acesso, teste, lembrete, resumo, aviso de alteração, imagem do mês)
 passa por `Saida.enviar`. Nada mais no servidor fala com o WhatsApp.
 
-A trava, em ordem:
+Decisão do dono DEC-20261231-08 (31/12/2026): quem testar pode cadastrar números e enviar mensagens
+reais. A antiga lista branca de telefones (só o número do dono) e o redirecionamento ao dono foram
+REMOVIDOS. O que decide se uma mensagem sai é o CADASTRO da própria organização:
+
 1. Organização de DEMONSTRAÇÃO → sempre `simulado` (fica na caixa de mensagens simuladas).
 2. `ESCALA_GERAL_ENVIO` diferente de `real` (padrão: `simulado`) → `simulado`.
-3. Destino fora de `ESCALA_GERAL_DESTINOS_PERMITIDOS` (sufixos de telefone separados por vírgula;
-   grupo do WhatsApp nunca casa com sufixo) → `bloqueado`. Com `ESCALA_GERAL_REDIRECIONAR=1` a
-   mensagem vai ao primeiro destino permitido, com o aviso de que era para outra pessoa.
-4. Só então o envio real pela Evolution, com conferência do número remetente.
+3. Conferência do destino (`autorizador`, que lê o armazém): só sai para telefone cadastrado como
+   pessoa ou administrador DAQUELA organização, ou para o grupo cadastrado numa escala dela. O código
+   de acesso vai só ao próprio número que o pediu. Qualquer outro destino → `bloqueado`. Sem
+   autorizador, nada sai (falha fechada).
+4. Salvaguardas: quem pediu para não receber (`NaoReceber`) → `bloqueado`; limite diário por
+   organização (`ESCALA_GERAL_LIMITE_DIARIO`, padrão 300) → `bloqueado`; silêncio das 22h às 6h no
+   fuso da organização para tudo o que é automático (códigos e testes pedidos na hora passam).
+5. Só então o envio real pela Evolution, com conferência do número remetente.
 
-Enquanto o dono não liberar o envio real a terceiros, a lista de permitidos tem só o número dele.
-Lista vazia com modo `real` = nada sai (falha fechada).
-
-O cliente Evolution e os utilitários de telefone vêm de escala-porteiros
+Cada registro grava `autorizacao` (por que o destino podia receber) e `id` (identificador da mensagem
+devolvido pelo WhatsApp). O cliente Evolution e os utilitários de telefone vêm de escala-porteiros
 scripts/vps/avisos_whatsapp.py (origin/main 5b19a0c), sem mudança de comportamento.
 """
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -158,28 +166,108 @@ class Evolution:
         return ultimo
 
 
-def sufixos_permitidos(ambiente):
-    bruto = (ambiente or {}).get("ESCALA_GERAL_DESTINOS_PERMITIDOS") or ""
-    return [s for s in (re.sub(r"\D", "", p) for p in bruto.split(",")) if len(s) >= 4]
+LIMITE_DIARIO_PADRAO = 300
+TIPOS_NA_HORA = {"codigo", "teste"}  # pedidos por alguém naquele momento: não esperam o silêncio noturno
+HORA_INICIO_ENVIO, HORA_FIM_ENVIO = 6, 22
+ESTADOS_QUE_CONTAM = {"enviado", "incerto"}  # incerto pode ter saído: conta no limite
 
 
-def destino_permitido(destino, sufixos):
-    """Grupo nunca casa; telefone casa quando termina num sufixo permitido (≥ 4 dígitos)."""
-    if not destino or str(destino).endswith("@g.us"):
-        return False
-    d = normalizar_telefone(destino)
-    return bool(d) and any(d.endswith(s) for s in sufixos)
+def hora_local(fuso, agora=None):
+    from zoneinfo import ZoneInfo
+    return (agora or datetime.now(timezone.utc)).astimezone(ZoneInfo(fuso or "America/Sao_Paulo"))
+
+
+def em_silencio(fuso, agora=None):
+    h = hora_local(fuso, agora).hour
+    return not (HORA_INICIO_ENVIO <= h < HORA_FIM_ENVIO)
+
+
+def _segredo(raiz):
+    """Chave do link "não quero receber". Fica na pasta de dados (chmod 600), nunca no repositório."""
+    caminho = os.path.join(raiz, "segredo-links.key")
+    with _TRAVA_ARQUIVO:
+        if not os.path.exists(caminho):
+            os.makedirs(raiz, exist_ok=True)
+            fd = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(base64.urlsafe_b64encode(os.urandom(32)).decode())
+        with open(caminho, encoding="utf-8") as f:
+            return f.read().strip().encode()
+
+
+class NaoReceber:
+    """Lista de quem pediu para não receber (opt-out), por telefone, valendo para todas as organizações.
+
+    O link vai no rodapé de cada mensagem a uma pessoa. O token carrega o telefone e uma assinatura
+    HMAC; sem a chave do servidor ninguém fabrica o link de outra pessoa. Voltar a receber é o mesmo
+    link. O arquivo guarda só o hash do telefone."""
+
+    def __init__(self, raiz):
+        self.raiz = raiz
+        self.arquivo = os.path.join(raiz, "nao-receber.json")
+
+    def _hash(self, tel):
+        return hashlib.sha256(f"nao-receber:{normalizar_telefone(tel)}".encode()).hexdigest()
+
+    def _ler(self):
+        if not os.path.exists(self.arquivo):
+            return {}
+        with open(self.arquivo, encoding="utf-8") as f:
+            return json.load(f) or {}
+
+    def _gravar(self, dado):
+        os.makedirs(self.raiz, exist_ok=True)
+        tmp = self.arquivo + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(dado, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.arquivo)
+
+    def token(self, tel):
+        d = normalizar_telefone(tel)
+        corpo = base64.urlsafe_b64encode(d.encode()).decode().rstrip("=")
+        assinatura = hmac.new(_segredo(self.raiz), d.encode(), hashlib.sha256).hexdigest()[:20]
+        return f"{corpo}.{assinatura}"
+
+    def telefone_do_token(self, token):
+        try:
+            corpo, assinatura = str(token or "").split(".", 1)
+            d = base64.urlsafe_b64decode(corpo + "=" * (-len(corpo) % 4)).decode()
+        except (ValueError, UnicodeDecodeError):
+            return ""
+        esperado = hmac.new(_segredo(self.raiz), d.encode(), hashlib.sha256).hexdigest()[:20]
+        return d if normalizar_telefone(d) and hmac.compare_digest(esperado, assinatura) else ""
+
+    def bloqueado(self, tel):
+        return bool(tel) and self._hash(tel) in self._ler()
+
+    def marcar(self, tel, sair):
+        with _TRAVA_ARQUIVO:
+            dado = self._ler()
+            if sair:
+                dado[self._hash(tel)] = {"desde": agora_utc()}
+            else:
+                dado.pop(self._hash(tel), None)
+            self._gravar(dado)
 
 
 class Saida:
-    """Única porta de saída. Registra TUDO em `saida.jsonl` (simulado, bloqueado, enviado)."""
+    """Única porta de saída. Registra TUDO em `saida.jsonl` (simulado, bloqueado, enviado, incerto, falhou).
 
-    def __init__(self, arquivo, ambiente, cliente_fabrica=None):
+    `autorizador(org, destino, escala) -> motivo | None` diz se o destino está cadastrado naquela
+    organização. Quem cria a Saida (servidor e agendador) passa `Armazem.motivo_destino`."""
+
+    def __init__(self, arquivo, ambiente, cliente_fabrica=None, autorizador=None):
         self.arquivo = arquivo
+        self.raiz = os.path.dirname(os.path.abspath(arquivo))
         self.ambiente = dict(ambiente or {})
         self.modo = "real" if self.ambiente.get("ESCALA_GERAL_ENVIO") == "real" else "simulado"
-        self.sufixos = sufixos_permitidos(self.ambiente)
-        self.redirecionar = self.ambiente.get("ESCALA_GERAL_REDIRECIONAR") == "1"
+        try:
+            self.limite_diario = max(1, int(self.ambiente.get("ESCALA_GERAL_LIMITE_DIARIO") or LIMITE_DIARIO_PADRAO))
+        except ValueError:
+            self.limite_diario = LIMITE_DIARIO_PADRAO
+        self.link_base = (self.ambiente.get("ESCALA_GERAL_ORIGEM") or "").rstrip("/")
+        self.autorizador = autorizador
+        self.nao_receber = NaoReceber(self.raiz)
         self._fabrica = cliente_fabrica or self._cliente_evolution
         self._cliente = None
 
@@ -201,32 +289,65 @@ class Saida:
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")
         return registro
 
+    def link_nao_receber(self, destino):
+        caminho = f"/api/receber/{self.nao_receber.token(destino)}"
+        return f"{self.link_base}{caminho}" if self.link_base else caminho
+
+    def rodape(self, tipo, destino):
+        """Rodapé de opt-out: toda mensagem a uma PESSOA (grupo e código de acesso não levam)."""
+        if tipo == "codigo" or str(destino).endswith("@g.us") or not normalizar_telefone(destino):
+            return ""
+        return f"\n\n—\nNão quer mais receber estas mensagens? {self.link_nao_receber(destino)}"
+
+    def usadas_hoje(self, org_id, fuso=None, agora=None):
+        dia = hora_local(fuso, agora).date().isoformat()
+        total = 0
+        for r in self.ler(lambda r: r.get("org") == org_id and r.get("estado") in ESTADOS_QUE_CONTAM, limite=None):
+            try:
+                quando = datetime.fromisoformat(r["em"])
+            except (KeyError, ValueError):
+                continue
+            if hora_local(fuso, quando).date().isoformat() == dia:
+                total += 1
+        return total
+
     def enviar(self, org_id, tipo, destino, texto, demo=False, imagem_b64=None, escala_id=None, chave=None,
-               texto_registro=None):
+               texto_registro=None, fuso=None, agora=None):
         """Devolve o registro gravado. `texto_registro` substitui o texto no log (ex.: código mascarado)."""
-        base = {"em": agora_utc(), "org": org_id, "escala": escala_id, "tipo": tipo, "chave": chave,
+        texto = texto + self.rodape(tipo, destino)
+        em = agora.astimezone(timezone.utc).isoformat(timespec="seconds") if agora else agora_utc()
+        base = {"em": em, "org": org_id, "escala": escala_id, "tipo": tipo, "chave": chave,
                 "destino": destino if demo else mascarar_telefone(destino),
                 "texto": texto if texto_registro is None else texto_registro, "imagem": bool(imagem_b64)}
         if demo or self.modo != "real":
             return self._anotar({**base, "estado": "simulado",
                                  "motivo": "demonstração" if demo else "envio real desligado no servidor"})
-        alvo, prefixo = destino, ""
-        if not destino_permitido(destino, self.sufixos):
-            if not (self.redirecionar and self.sufixos):
-                return self._anotar({**base, "estado": "bloqueado", "motivo": "destino fora da lista liberada pelo dono"})
-            alvo = self.sufixos[0]
-            prefixo = f"[TESTE — mensagem destinada a {mascarar_telefone(destino)}]\n\n"
+        if tipo == "codigo" and org_id == "acesso":
+            autorizacao = "código de acesso ao próprio número que o pediu"
+        else:
+            autorizacao = self.autorizador(org_id, destino, escala_id) if self.autorizador else None
+        if not autorizacao:
+            return self._anotar({**base, "estado": "bloqueado", "motivo": "destino não cadastrado nesta organização"})
+        base["autorizacao"] = autorizacao
+        if tipo != "codigo" and self.nao_receber.bloqueado(destino):
+            return self._anotar({**base, "estado": "bloqueado", "motivo": "a pessoa pediu para não receber"})
+        if tipo not in TIPOS_NA_HORA and em_silencio(fuso, agora):
+            return self._anotar({**base, "estado": "bloqueado", "motivo": "silêncio noturno (22h às 6h)"})
+        if org_id != "acesso" and self.usadas_hoje(org_id, fuso, agora) >= self.limite_diario:
+            return self._anotar({**base, "estado": "bloqueado",
+                                 "motivo": f"limite diário da organização atingido ({self.limite_diario} mensagens)"})
+        alvo = normalizar_telefone(destino) or destino
         try:
             if self._cliente is None:
                 self._cliente = self._fabrica()
             if imagem_b64:
-                r = self._cliente.enviar_imagem(normalizar_telefone(alvo) or alvo, imagem_b64, prefixo + texto)
+                r = self._cliente.enviar_imagem(alvo, imagem_b64, texto)
             else:
-                r = self._cliente.enviar_texto(normalizar_telefone(alvo) or alvo, prefixo + texto)
+                r = self._cliente.enviar_texto(alvo, texto)
         except Recusado as e:
             return self._anotar({**base, "estado": "falhou", "motivo": str(e)})
         estado = {"enviado": "enviado", "incerto": "incerto"}.get(r.get("resultado"), "falhou")
-        return self._anotar({**base, "estado": estado, "redirecionado": bool(prefixo), "http": r.get("http"),
+        return self._anotar({**base, "estado": estado, "http": r.get("http"), "id": r.get("id"),
                              "motivo": r.get("erro")})
 
     def ler(self, filtro=None, limite=200):
@@ -236,4 +357,4 @@ class Saida:
             linhas = [json.loads(l) for l in f if l.strip()]
         if filtro:
             linhas = [l for l in linhas if filtro(l)]
-        return linhas[-limite:]
+        return linhas if limite is None else linhas[-limite:]

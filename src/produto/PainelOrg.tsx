@@ -115,7 +115,8 @@ export const PainelOrg: React.FC<{ org: string }> = ({ org }) => {
                   <td className="p-1.5"><input className={campo} value={p.nome} title="Aparece no link público" onChange={(e) => mudarPessoa(i, { nome: e.target.value })} /></td>
                   <td className="p-1.5"><input className={campo} value={p.nomeCompleto} title="Privado" onChange={(e) => mudarPessoa(i, { nomeCompleto: e.target.value })} /></td>
                   <td className="p-1.5"><input className={campo} value={p.comoChamar} title="Usado nas mensagens ({nome})" onChange={(e) => mudarPessoa(i, { comoChamar: e.target.value })} /></td>
-                  <td className="p-1.5"><input className={campo} inputMode="tel" value={p.telefone} title="Privado; recebe os lembretes" onChange={(e) => mudarPessoa(i, { telefone: e.target.value })} /></td>
+                  <td className="p-1.5"><input className={campo} inputMode="tel" value={p.telefone} title="Privado; recebe de verdade os lembretes, testes e avisos desta organização" onChange={(e) => mudarPessoa(i, { telefone: e.target.value })} />
+                    {p.naoRecebe && <span title="A pessoa pediu, pelo link do rodapé, para não receber. Só ela pode voltar a receber, pelo mesmo link." className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">pediu para não receber</span>}</td>
                   <td className="p-1.5 text-center"><input type="checkbox" checked={p.ativo} title="Inativo não é escalado nem recebe mensagem" onChange={(e) => mudarPessoa(i, { ativo: e.target.checked })} /></td>
                   <td className="p-1.5">
                     <div className="flex flex-wrap gap-1">
