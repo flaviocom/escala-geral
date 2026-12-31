@@ -41,7 +41,7 @@ cria a organização, cadastra as pessoas e as escalas e passa a mandar as mensa
 |---|---|
 | Por número | 3 pedidos em 15 minutos e 10 por dia |
 | Por origem (endereço de quem pede, vindo do Traefik) | 10 pedidos por hora |
-| No servidor inteiro | 60 pedidos por hora |
+| No servidor inteiro | 300 pedidos por hora |
 | Tentativas por código | 5; o código vale 5 minutos e serve uma vez |
 
 ## Quem recebe mensagem
@@ -74,8 +74,8 @@ mesmo com o servidor em modo real. O `#/demo` e as três organizações de exemp
 | Salvaguarda | Como funciona | Onde |
 |---|---|---|
 | Limite diário por organização | 300 mensagens por dia, no fuso da organização (`ESCALA_GERAL_LIMITE_DIARIO`). Conta o que foi enviado e o que ficou incerto. Códigos de acesso não contam. A aba **Agenda e envios** mostra "Hoje: X de 300" e avisa quando o limite é atingido | `envio.py` · `PainelEscala.tsx` |
-| Não quero receber (opt-out) | Toda mensagem a uma pessoa leva no rodapé um link `/api/receber/<token>`. A página mostra a situação e um botão; só o botão (POST) muda algo, porque a pré-visualização de link do WhatsApp faz GET. O mesmo link serve para voltar a receber. Vale para todas as organizações. O token é assinado com uma chave que fica na pasta de dados (`segredo-links.key`), e o arquivo `nao-receber.json` guarda só o hash do telefone. O cadastro mostra "pediu para não receber" | `envio.py` (`NaoReceber`) · `escala_geral.py` · `PainelOrg.tsx` |
-| Silêncio das 22h às 6h | Nada automático sai nessa faixa, no fuso da organização. Lembrete com horário entre 22:00 e 05:59 é recusado na validação. O código de acesso e o teste pedido na hora continuam saindo, como antes | `envio.py` · `mensagens.py` · `agendador.py` |
+| Não quero receber (opt-out) | Toda mensagem a uma pessoa leva no rodapé um link `/api/receber/<token>`. A página mostra a situação e um botão; só o botão (POST) muda algo, porque a pré-visualização de link do WhatsApp faz GET. O mesmo link serve para voltar a receber. Vale para todas as organizações. O token é assinado com uma chave que fica na pasta de dados (`segredo-links.key`), e o arquivo `nao-receber.json` guarda só um HMAC do telefone (sem a chave, não dá para descobrir os números). O cadastro mostra "pediu para não receber" | `envio.py` (`NaoReceber`) · `escala_geral.py` · `PainelOrg.tsx` |
+| Silêncio das 22h às 6h | Nada automático sai nessa faixa, no fuso da organização; o agendador nem tenta. Lembrete só pode ser marcado entre 06:00 e 21:30 (a margem cobre o cron de 2 em 2 minutos). O código de acesso e o teste pedido na hora continuam saindo, como antes | `envio.py` · `mensagens.py` · `agendador.py` |
 | Sem repetição | Cada envio do agendador tem uma chave e nunca sai duas vezes; resposta ambígua do WhatsApp (500, 502, 504, tempo esgotado) vira `incerto` e não é repetida | `agendador.py` · `envio.py` |
 | Remetente conferido | Antes do primeiro envio, a instância da Evolution precisa estar conectada e pertencer ao número esperado (`EVOLUTION_NUMERO_SUFIXO`) | `envio.py` |
 | Falha fechada | Sem a conferência de cadastro (autorizador ausente) nada sai | `envio.py` |

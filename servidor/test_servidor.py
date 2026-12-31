@@ -220,8 +220,33 @@ class TestEnvioPeloCadastro(Base):
 
     def test_lembrete_no_silencio_e_recusado_na_validacao(self):
         lem = msg.lembretes_padrao("neutro")[1]
-        lem["hora"] = "23:00"
-        self.assertTrue(any("06:00 e 21:59" in e for e in msg.erros_do_lembrete(lem)))
+        for hora in ("23:00", "21:59", "05:59"):  # 21:59 só seria visto pelo cron às 22:00 (achado R1)
+            lem["hora"] = hora
+            self.assertTrue(any("06:00 e 21:30" in e for e in msg.erros_do_lembrete(lem)), hora)
+        lem["hora"] = "21:30"
+        self.assertEqual(msg.erros_do_lembrete(lem), [])
+
+    def test_agendador_no_silencio_nao_grava_chave(self):
+        oid, _ = self.org_com_escala()
+        esc = self.a.escala(oid, "plantao")
+        for l in esc["lembretes"]:
+            l["hora"] = "22:00" if l["cobertura"] == "turno" else l["hora"]
+        self.a.gravar_escala(oid, esc)
+        s = self.real()
+        self.assertEqual([x for x in ag.Agendador(self.a, s).executar(utc(2027, 1, 4, 22, 0)) if x["tipo"] == "turno"], [])
+        self.assertFalse([k for k in arm.ler_json(os.path.join(self.dir, "registro-agendador.json"), {}) if "|vespera|" in k])
+
+    def test_id_acesso_e_reservado(self):
+        o = self.a.criar_org("Acesso", "outro", "America/Sao_Paulo", "5511911110001")
+        self.assertNotEqual(o["id"], "acesso")
+        with self.assertRaises(arm.ErroRequisicao):
+            self.a.criar_org("X", "outro", "America/Sao_Paulo", "5511911110001", org_id="acesso")
+
+    def test_chave_vazia_dos_links_falha_fechada(self):
+        with open(os.path.join(self.dir, "segredo-links.key"), "w") as f:
+            f.write("")
+        with self.assertRaises(envio.Recusado):
+            self.real().nao_receber.token("5511922220001")
 
 
 class TestIsolamento(Base):
@@ -586,6 +611,12 @@ class TestHTTP(Base):
         st, r, _ = self.pedir("POST", "/api/auth/codigo", {"telefone": "5521977770099"})
         self.assertEqual(st, 429)
         self.assertIn("conexão", r["erro"])
+        # Primeiro valor do X-Forwarded-For vem do cliente: trocá-lo não fura o limite (achado R3).
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        c.request("POST", "/api/auth/codigo", body=json.dumps({"telefone": "5521977770098"}),
+                  headers={"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.9, 127.0.0.1"})
+        self.assertEqual(c.getresponse().status, 429)
+        c.close()
 
     def test_pessoa_cadastrada_recebe_teste_e_quem_nao_esta_no_cadastro_nao(self):
         dono = self.entrar(DONO)

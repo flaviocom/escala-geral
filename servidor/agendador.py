@@ -180,6 +180,9 @@ class Agendador:
         por_data = turnos_por_data(blocos)
         if not por_data:
             return []
+        if not hora_permitida(local):
+            # Silêncio das 22h às 6h: nada automático é tentado, nem gravado como já enviado.
+            return []
         titulo = esc.get("nome") or eid
         saidas = []
         for lem in esc.get("lembretes", []):

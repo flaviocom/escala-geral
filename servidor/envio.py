@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 
 RETENTAVEIS = {429, 503}    # recusados ANTES de processar — seguro repetir
 AMBIGUOS = {500, 502, 504}  # pode ter sido aceito antes do erro — nunca repetir
-_TRAVA_ARQUIVO = threading.Lock()
+_TRAVA_ARQUIVO = threading.RLock()  # reentrante: `NaoReceber.marcar` lê a chave segurando a trava
 
 
 class Recusado(Exception):
@@ -188,11 +188,16 @@ def _segredo(raiz):
     with _TRAVA_ARQUIVO:
         if not os.path.exists(caminho):
             os.makedirs(raiz, exist_ok=True)
-            fd = os.open(caminho, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            tmp = f"{caminho}.{os.getpid()}.tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w") as f:
                 f.write(base64.urlsafe_b64encode(os.urandom(32)).decode())
+            os.replace(tmp, caminho)  # escrita atômica: nunca fica um arquivo de chave vazio
         with open(caminho, encoding="utf-8") as f:
-            return f.read().strip().encode()
+            chave = f.read().strip().encode()
+    if len(chave) < 40:  # chave curta ou vazia permitiria forjar links: falha fechada
+        raise Recusado("chave dos links de opt-out inválida")
+    return chave
 
 
 class NaoReceber:
@@ -207,7 +212,8 @@ class NaoReceber:
         self.arquivo = os.path.join(raiz, "nao-receber.json")
 
     def _hash(self, tel):
-        return hashlib.sha256(f"nao-receber:{normalizar_telefone(tel)}".encode()).hexdigest()
+        # HMAC com a chave do servidor: o arquivo sozinho não permite descobrir os telefones por força bruta.
+        return hmac.new(_segredo(self.raiz), f"nao-receber:{normalizar_telefone(tel)}".encode(), hashlib.sha256).hexdigest()
 
     def _ler(self):
         if not os.path.exists(self.arquivo):
@@ -353,8 +359,15 @@ class Saida:
     def ler(self, filtro=None, limite=200):
         if not os.path.exists(self.arquivo):
             return []
+        linhas = []
         with open(self.arquivo, encoding="utf-8") as f:
-            linhas = [json.loads(l) for l in f if l.strip()]
+            for l in f:
+                if not l.strip():
+                    continue
+                try:
+                    linhas.append(json.loads(l))
+                except ValueError:
+                    continue  # linha cortada (queda no meio da escrita) não derruba os envios
         if filtro:
             linhas = [l for l in linhas if filtro(l)]
         return linhas if limite is None else linhas[-limite:]

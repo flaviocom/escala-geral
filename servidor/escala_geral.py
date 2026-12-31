@@ -51,7 +51,7 @@ VIDA_CODIGO_S = 5 * 60
 MAX_PEDIDOS_CODIGO = 3
 MAX_PEDIDOS_DIA = 10
 MAX_PEDIDOS_ORIGEM_HORA = 10
-MAX_PEDIDOS_SERVIDOR_HORA = 60
+MAX_PEDIDOS_SERVIDOR_HORA = 300
 MAX_TENTATIVAS = 5
 LIMITE_CORPO = 2 * 1024 * 1024
 DEMO_TELEFONE = "5511900000000"
@@ -70,7 +70,7 @@ class Codigos:
 
     Limites de pedido (o login é aberto a qualquer número desde DEC-20261231-08):
     por número, 3 em 15 min e 10 por dia; por origem (endereço de quem pede), 10 por hora;
-    no servidor inteiro, 60 por hora — protege a linha de WhatsApp contra disparo em massa."""
+    no servidor inteiro, 300 por hora — protege a linha de WhatsApp contra disparo em massa."""
 
     def __init__(self):
         self.itens, self.trava = {}, threading.Lock()
@@ -89,6 +89,8 @@ class Codigos:
                 pedidos_origem = [p for p in self.por_origem.get(origem, []) if t - p < 3600]
                 if len(pedidos_origem) >= MAX_PEDIDOS_ORIGEM_HORA:
                     raise ErroRequisicao(429, "muitos pedidos de código a partir desta conexão; espere uma hora")
+                if len(self.por_origem) > 5000:  # poda: origens sem pedido na última hora saem da memória
+                    self.por_origem = {k: v for k, v in self.por_origem.items() if v and t - v[-1] < 3600}
                 self.por_origem[origem] = pedidos_origem + [t]
             self.todos = [p for p in self.todos if t - p < 3600]
             if len(self.todos) >= MAX_PEDIDOS_SERVIDOR_HORA:
@@ -635,8 +637,10 @@ def criar_manipulador(app):
                 self.cookie_novo = None
                 self.formulario = False
                 # O servidor só escuta na ponte interna: o endereço real vem do Traefik.
-                encaminhado = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-                self.origem_ip = encaminhado or self.headers.get("X-Real-Ip") or self.client_address[0]
+                # X-Real-Ip é gravado pelo Traefik; do X-Forwarded-For vale o ÚLTIMO valor (o que o
+                # Traefik acrescenta) — o primeiro vem do cliente e pode ser forjado.
+                encaminhado = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+                self.origem_ip = self.headers.get("X-Real-Ip") or encaminhado or self.client_address[0]
                 if exige and not self.sessao:
                     return self._responder(401, {"erro": "entre de novo para continuar"})
                 corpo = None

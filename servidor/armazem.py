@@ -34,6 +34,7 @@ FUSOS = ("America/Sao_Paulo", "America/Manaus", "America/Belem", "America/Fortal
 CHAVES_PRIVADAS = {"telefone", "fone", "phone", "phonenumber", "mobile", "mobilenumber", "celular", "whatsapp",
                    "whatsappnumber", "jid", "nomecompleto", "fullname", "comochamar", "callingname"}
 VIDA_SESSAO_S = 30 * 24 * 3600
+IDS_RESERVADOS = {"acesso"}  # `acesso` é a origem dos códigos de login em saida.jsonl (fora do limite diário)
 _TRAVA = threading.RLock()
 
 
@@ -184,8 +185,10 @@ class Armazem:
         if not tel:
             raise ErroRequisicao(400, "telefone do administrador inválido")
         with _TRAVA:
-            oid = org_id or gerar_id(nome, set(self.ids_orgs()))
+            oid = org_id or gerar_id(nome, set(self.ids_orgs()) | IDS_RESERVADOS)
             exigir_id(oid, "organização")
+            if oid in IDS_RESERVADOS:
+                raise ErroRequisicao(400, "identificador de organização reservado")
             if os.path.exists(self.p_org(oid, "org.json")):
                 raise ErroRequisicao(409, "organização já existe")
             dado = {"id": oid, "nome": nome.strip(), "tipo": str(tipo or "outro")[:40], "fuso": fuso, "demo": bool(demo),
