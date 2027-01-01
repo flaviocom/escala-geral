@@ -5,6 +5,7 @@ import { Shift, BROTHERS } from '../types/scheduler';
 import { filtrarTurnos } from '../dados/filtrar';
 import { clsx } from 'clsx';
 import { primeiraLetra } from '../utils/nomes';
+import { etiquetaDoTurno } from '../utils/rotuloTurno';
 import { Calendar, Clock, Sun, MoonStar, CloudSun, AlertCircle } from 'lucide-react';
 
 interface ScheduleTableProps {
@@ -141,18 +142,20 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
     // você tem que conseguir controlar a hora exata, exibir na escala". Ausente = só o período.
     const hora = horaInicio ? (horaFim ? `${horaInicio}–${horaFim}` : horaInicio) : null;
 
-    if (rotulo && rotulo !== type) {
+    // Regra única com a imagem (SOL-20261231-63): "Dia"/"Noite" substituem o período, não repetem.
+    const etiqueta = etiquetaDoTurno(type, rotulo);
+    if (etiqueta.detalhe) {
       return (
         <div className={clsx('flex flex-col items-center justify-center rounded-lg border px-3 py-1', config.bg, config.border)}>
           <Icon className={clsx('h-4 w-4 mb-0.5', config.text)} />
-          <span className={clsx('text-[10px] font-bold leading-none', config.text)}>{type}</span>
+          <span className={clsx('text-[10px] font-bold leading-none', config.text)}>{etiqueta.principal}</span>
           {/*
             `whitespace-pre-line` porque a imagem do WhatsApp honra a quebra de linha do rótulo e a
             tela não honrava — sexta auditoria externa, 05/08/2026. Duas superfícies desenhando o
             MESMO dado de formas diferentes é a fonte dupla de sempre, só que em pixel.
           */}
           <span className={clsx('text-[10px] font-bold uppercase mt-0.5 leading-none tracking-wider whitespace-pre-line text-center', config.text)}>
-            {rotulo}
+            {etiqueta.detalhe}
           </span>
           {hora && <span className={clsx('text-[9px] font-medium mt-0.5 leading-none tabular-nums', config.text)}>{hora}</span>}
         </div>
@@ -165,7 +168,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
         config.bg, config.text, config.border
       )}>
         <Icon className="h-3 w-3" />
-        {type}
+        {etiqueta.principal}
         {hora && <span className="font-medium normal-case tabular-nums">· {hora}</span>}
       </span>
     );

@@ -47,6 +47,10 @@ import motor_modelo  # noqa: E402
 from armazem import ErroRequisicao  # noqa: E402
 
 COOKIE = "eg_sessao"
+# Demonstração e sessão real no mesmo aparelho (SOL-20261231-63): a demonstração tem cookie próprio
+# e a tela diz qual das duas quer pelo cabeçalho abaixo. Sem o cabeçalho, vale sempre a sessão real.
+COOKIE_DEMO = "eg_demo"
+CABECALHO_MODO = "X-Escala-Sessao"
 VIDA_CODIGO_S = 5 * 60
 MAX_PEDIDOS_CODIGO = 3
 MAX_PEDIDOS_DIA = 10
@@ -225,6 +229,7 @@ class Aplicacao:
             import semente
             semente.reiniciar_demonstracao(self.armazem, porteiros=self.porteiros_semente)
         req.cookie_novo = self.armazem.criar_sessao(DEMO_TELEFONE, demo=True)
+        req.cookie_demo = True  # sempre no cookie da demonstração: nunca sobrescreve a sessão real
         return {"ok": True, "demo": True}
 
     def demo_reiniciar(self, req, **_):
@@ -609,7 +614,11 @@ def criar_manipulador(app):
                 c.load(self.headers.get("Cookie") or "")
             except Exception:
                 return None
-            return c[COOKIE].value if COOKIE in c else None
+            nome = self._nome_cookie()
+            return c[nome].value if nome in c else None
+
+        def _nome_cookie(self):
+            return COOKIE_DEMO if (self.headers.get(CABECALHO_MODO) or "").strip().lower() == "demo" else COOKIE
 
         def _tratar(self, metodo):
             partes = urlsplit(self.path)
@@ -635,6 +644,7 @@ def criar_manipulador(app):
                 self.sessao = app.armazem.sessao(self.token) if self.token else None
                 self.consulta = parse_qs(partes.query)
                 self.cookie_novo = None
+                self.cookie_demo = False
                 self.formulario = False
                 # O servidor só escuta na ponte interna: o endereço real vem do Traefik.
                 # X-Real-Ip é gravado pelo Traefik; do X-Forwarded-For vale o ÚLTIMO valor (o que o
@@ -669,7 +679,8 @@ def criar_manipulador(app):
                 if self.cookie_novo is not None:
                     seguro = "; Secure" if app.origem.startswith("https://") else ""
                     vida = 30 * 24 * 3600 if self.cookie_novo else 0
-                    extra.append(("Set-Cookie", f"{COOKIE}={self.cookie_novo}; Path=/; HttpOnly; SameSite=Lax; Max-Age={vida}{seguro}"))
+                    nome = COOKIE_DEMO if getattr(self, "cookie_demo", False) else self._nome_cookie()
+                    extra.append(("Set-Cookie", f"{nome}={self.cookie_novo}; Path=/; HttpOnly; SameSite=Lax; Max-Age={vida}{seguro}"))
                 if isinstance(r, tuple):
                     return self._responder(200, r[1], r[0], extra)
                 return self._responder(200, r, extra=extra)

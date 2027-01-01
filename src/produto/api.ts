@@ -10,13 +10,37 @@ export class ErroApi extends Error {
   }
 }
 
+/**
+ * Demonstração e sessão real convivem no mesmo aparelho (SOL-20261231-63).
+ *
+ * Antes de 01/01/2027, abrir a demonstração gravava a sessão de exemplo no MESMO cookie da sessão
+ * real: quem era administrador de verdade e clicava em "Demonstração" voltava ao painel como
+ * visitante e precisava pedir outro código. Agora a demonstração mora em `#/demo/...`, usa um
+ * cookie próprio no servidor e cada chamada diz qual das duas quer, pelo cabeçalho abaixo.
+ */
+export const CABECALHO_MODO = 'X-Escala-Sessao'
+
+export function emDemonstracao(hash: string = typeof location === 'undefined' ? '' : location.hash): boolean {
+  return /^#?\/?demo(\/|$|\?)/.test(hash)
+}
+
+/** Rota do painel no modo certo: `/admin/...` na sessão real, `/demo/admin/...` na demonstração. */
+export function rotaPainel(resto: string = '', hash?: string): string {
+  const r = resto ? `/${resto.replace(/^\//, '')}` : ''
+  return emDemonstracao(hash) ? `/demo/admin${r}` : `/admin${r}`
+}
+
+export function cabecalhosDoModo(hash?: string): Record<string, string> {
+  return emDemonstracao(hash) ? { [CABECALHO_MODO]: 'demo' } : {}
+}
+
 export async function api<T>(metodo: 'GET' | 'POST' | 'PUT', caminho: string, corpo?: unknown): Promise<T> {
   let resp: Response
   try {
     resp = await fetch(caminho, {
       method: metodo,
       credentials: 'same-origin',
-      headers: corpo === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: { ...cabecalhosDoModo(), ...(corpo === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     })
   } catch {

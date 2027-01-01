@@ -563,6 +563,8 @@ class TestHTTP(Base):
         cab = {"Content-Type": "application/json"}
         if cookie:
             cab["Cookie"] = cookie
+            if cookie.startswith(eg.COOKIE_DEMO + "="):
+                cab[eg.CABECALHO_MODO] = "demo"  # como a tela faz em `#/demo/...` (SOL-20261231-63)
         c.request(metodo, caminho, body=json.dumps(corpo) if corpo is not None else None, headers=cab)
         r = c.getresponse()
         dados = r.read()
@@ -600,6 +602,36 @@ class TestHTTP(Base):
         st, r, _ = self.pedir("POST", "/api/orgs", {"nome": "Minha Equipe", "tipo": "outro"}, biscoito)
         self.assertEqual(st, 200)
         self.assertEqual(r["organizacao"]["admins"][0]["telefone"], novo)
+
+    def pedir_modo(self, metodo, caminho, cookie, modo=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.porta, timeout=10)
+        cab = {"Content-Type": "application/json", "Cookie": cookie}
+        if modo:
+            cab[eg.CABECALHO_MODO] = modo
+        c.request(metodo, caminho, body=b"{}" if metodo == "POST" else None, headers=cab)
+        r = c.getresponse()
+        dados, biscoito = r.read(), r.getheader("Set-Cookie")
+        c.close()
+        return r.status, json.loads(dados), biscoito
+
+    def test_demonstracao_nao_substitui_a_sessao_real_no_mesmo_aparelho(self):
+        # SOL-20261231-63 — medido na prova ao vivo de 31/12/2026: abrir a demonstração trocava o
+        # cookie da sessão real pelo de exemplo; o administrador voltava ao painel como visitante.
+        real = self.entrar(DONO)
+        st, _, biscoito = self.pedir_modo("POST", "/api/demo/entrar", real, "demo")
+        self.assertEqual(st, 200)
+        self.assertTrue(biscoito.startswith(eg.COOKIE_DEMO + "="), biscoito)  # cookie próprio, não o real
+        aparelho = f"{real}; {biscoito.split(';')[0]}"  # o navegador guarda os dois
+        self.assertEqual(self.pedir_modo("GET", "/api/auth/sessao", aparelho)[1]["demo"], False)
+        self.assertEqual(self.pedir_modo("GET", "/api/auth/sessao", aparelho, "demo")[1]["demo"], True)
+        # Sair da demonstração não derruba a sessão real.
+        self.pedir_modo("POST", "/api/auth/sair", aparelho, "demo")
+        self.assertEqual(self.pedir_modo("GET", "/api/auth/sessao", aparelho)[1]["ativa"], True)
+
+    def test_modo_demo_nunca_usa_o_cookie_real(self):
+        real = self.entrar(DONO)
+        st, r, _ = self.pedir_modo("GET", "/api/auth/sessao", real, "demo")
+        self.assertEqual((st, r["ativa"]), (200, False))
 
     def test_2614_entra_como_qualquer_numero(self):
         self.entrar(DONO)

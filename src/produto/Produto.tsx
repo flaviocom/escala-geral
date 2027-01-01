@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import { ArrowRight, Building2, CalendarDays, Image as ImageIcon, Loader2, LogIn, LogOut, MessageSquare, Plus, RefreshCw, ShieldCheck, Smartphone, Users } from 'lucide-react'
-import { api, ErroApi, quandoBR, ROTULO_ESTADO, type OrgResumo, type RegistroSaida, type Sessao } from './api'
+import { api, ErroApi, rotaPainel, quandoBR, ROTULO_ESTADO, type OrgResumo, type RegistroSaida, type Sessao } from './api'
 import { PainelOrg } from './PainelOrg'
 import { PainelEscala } from './PainelEscala'
 import { VistaPublica } from './VistaPublica'
@@ -183,12 +183,12 @@ export const Demo: React.FC = () => {
                     <div className="text-xs text-slate-500">{e.turnos} turnos publicados</div>
                     <div className="mt-2 flex flex-wrap gap-2 text-xs">
                       <a className="rounded-lg bg-slate-900 px-2.5 py-1 font-semibold text-white hover:bg-slate-700" title="O que a equipe vê pelo link" href={`#/e/${o.id}/${e.id}`}>Link da escala</a>
-                      <a className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50" title="Gerar, publicar, mensagens, agenda e imagem" href={`#/admin/${o.id}/${e.id}`}>Administrar</a>
+                      <a className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50" title="Gerar, publicar, mensagens, agenda e imagem" href={`#${rotaPainel(`${o.id}/${e.id}`, '#/demo')}`}>Administrar</a>
                     </div>
                   </li>
                 ))}
               </ul>
-              <a href={`#/admin/${o.id}`} title="Identidade, administradores, cadastro e escalas" className="mt-3 inline-block text-sm font-semibold text-indigo-700 hover:underline">Organização e cadastro →</a>
+              <a href={`#${rotaPainel(o.id, '#/demo')}`} title="Identidade, administradores, cadastro e escalas" className="mt-3 inline-block text-sm font-semibold text-indigo-700 hover:underline">Organização e cadastro →</a>
             </Cartao>
           ))}
         </div>
@@ -277,7 +277,7 @@ const ListaOrgs: React.FC<{ sessao: Sessao }> = ({ sessao }) => {
     setErro(null)
     try {
       const r = await api<{ organizacao: { id: string } }>('POST', '/api/orgs', { nome, tipo })
-      ir(`/admin/${r.organizacao.id}`)
+      ir(rotaPainel(r.organizacao.id))
     } catch (e) { setErro(e instanceof Error ? e.message : String(e)) }
   }
   return (
@@ -286,7 +286,7 @@ const ListaOrgs: React.FC<{ sessao: Sessao }> = ({ sessao }) => {
       {sessao.demo && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Modo demonstração: o que você criar aqui é de exemplo e some ao reiniciar.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {orgs?.map((o) => (
-          <a key={o.id} href={`#/admin/${o.id}`} title="Abrir a organização" className="rounded-2xl border border-slate-200 bg-white p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+          <a key={o.id} href={`#${rotaPainel(o.id)}`} title="Abrir a organização" className="rounded-2xl border border-slate-200 bg-white p-4 transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="font-bold text-slate-900">{o.nome}</div>
             <div className="text-sm text-slate-500">{o.escalas} escala(s) · {o.tipo}</div>
           </a>
@@ -320,21 +320,30 @@ export const Produto: React.FC = () => {
     api<{ sha: string }>('GET', '/api/versao').then((v) => setVersao(v.sha.slice(0, 12))).catch(() => setVersao('indisponível'))
     return () => window.removeEventListener('hashchange', ouvir)
   }, [])
-  useEffect(() => { if (rota[0] === 'admin') void lerSessao() }, [rota, lerSessao])
+  // A demonstração tem o seu próprio espaço de rotas (`#/demo/...`) e a sua própria sessão no
+  // servidor; a sessão real (`#/admin/...`) não é tocada por ela (SOL-20261231-63).
+  const demo = rota[0] === 'demo'
+  const r = demo ? rota.slice(1) : rota
+  const painel = r[0] === 'admin'
+  useEffect(() => { setSessao(null) }, [demo]) // trocou de modo: a sessão de um não vale para o outro
+  useEffect(() => { if (painel) void lerSessao() }, [rota, painel, lerSessao])
 
-  const sair = async () => { await api('POST', '/api/auth/sair').catch(() => null); setSessao({ ativa: false }); ir('/') }
+  const sair = async () => {
+    if (demo) { ir('/demo'); return } // sair do painel de exemplo volta à demonstração; a sessão real segue intacta
+    await api('POST', '/api/auth/sair').catch(() => null); setSessao({ ativa: false }); ir('/')
+  }
 
-  if (rota[0] === 'demo') return <Demo />
-  if (rota[0] === 'e' && rota[1] && rota[2]) return <VistaPublica org={rota[1]} escala={rota[2]} previa={location.hash.includes('previa=1')} />
-  if (rota[0] !== 'admin') return <Inicio versao={versao} />
+  if (r[0] === 'e' && r[1] && r[2]) return <VistaPublica org={r[1]} escala={r[2]} previa={location.hash.includes('previa=1')} />
+  if (demo && !painel) return <Demo />
+  if (!painel) return <Inicio versao={versao} />
 
   if (!sessao) return <div className="p-8 text-sm text-slate-500"><Loader2 className="inline h-4 w-4 animate-spin" /> Carregando…</div>
   return (
     <div className="min-h-screen bg-slate-50">
       <Topo sessao={sessao} aoSair={sair} />
-      {!sessao.ativa ? <Entrar aoEntrar={lerSessao} />
-        : rota[2] ? <PainelEscala org={rota[1]} escala={rota[2]} aba={rota[3]} />
-        : rota[1] ? <PainelOrg org={rota[1]} />
+      {!sessao.ativa ? (demo ? <Demo /> : <Entrar aoEntrar={lerSessao} />)
+        : r[2] ? <PainelEscala org={r[1]} escala={r[2]} aba={r[3]} />
+        : r[1] ? <PainelOrg org={r[1]} />
         : <ListaOrgs sessao={sessao} />}
     </div>
   )

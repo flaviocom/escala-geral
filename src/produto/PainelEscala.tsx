@@ -5,12 +5,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Ban, CalendarClock, Copy, Image as ImageIcon, Loader2, MessageSquare, Play, Save, Send, Sparkles, Wand2 } from 'lucide-react'
 import { Admin } from '../admin/Admin'
-import { definirDestinoServidor } from '../admin/destino-servidor'
+import { definirDestinoServidor, type ResultadoServidor } from '../admin/destino-servidor'
 import { definirEscopoRascunho } from '../admin/rascunho'
 import { completarConfig, retratoPublicado, type DadosPublicados } from '../dados/carregar'
 import type { Bloco, Pessoa } from '../dominio/tipos'
 import { hojeSaoPaulo, mesDe, somarDias, type DataISO } from '../dominio/datas'
-import { api, quandoBR, ROTULO_ESTADO, type Catalogo, type Escala, type Lembrete, type PessoaCadastro, type RegistroSaida } from './api'
+import { api, emDemonstracao, rotaPainel, quandoBR, ROTULO_ESTADO, type Catalogo, type Escala, type Lembrete, type PessoaCadastro, type RegistroSaida } from './api'
 import { Botao, Cartao, Erro, ir, mensagemDeErro } from './Produto'
 
 type Aba = 'montar' | 'mensagens' | 'agenda' | 'imagem'
@@ -44,7 +44,7 @@ export const PainelEscala: React.FC<{ org: string; escala: string; aba?: string 
     <main className="mx-auto max-w-6xl space-y-4 px-4 py-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <a href={`#/admin/${org}`} className="text-xs font-semibold text-indigo-700 hover:underline" title="Voltar à organização">← Organização</a>
+          <a href={`#${rotaPainel(org)}`} className="text-xs font-semibold text-indigo-700 hover:underline" title="Voltar à organização">← Organização</a>
           <h1 className="text-2xl font-extrabold text-slate-900">{det.escala.nome}</h1>
           <p className="text-xs text-slate-500">Versão {det.escala.versao} · publicada {quandoBR(det.escala.publicadaEm)}</p>
         </div>
@@ -55,7 +55,7 @@ export const PainelEscala: React.FC<{ org: string; escala: string; aba?: string 
       </div>
       <nav className="flex flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1">
         {ABAS.map(({ id, texto, icone: Icone, dica }) => (
-          <button key={id} title={dica} onClick={() => ir(`/admin/${org}/${escala}/${id}`)}
+          <button key={id} title={dica} onClick={() => ir(rotaPainel(`${org}/${escala}/${id}`))}
             className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold transition ${atual === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
             <Icone className="h-4 w-4" /> {texto}
           </button>
@@ -74,9 +74,14 @@ const Montar: React.FC<{ org: string; escala: string; det: Detalhe }> = ({ org, 
     definirEscopoRascunho(`${org}/${escala}`)
     definirDestinoServidor({
       rotulo: det.escala.nome,
+      // SOL-20261231-63: "Ver o site" abre o link DESTA escala e o botão de sair volta à organização.
+      linkDoSite: `#/e/${org}/${escala}`,
+      aoSair: () => ir(rotaPainel(org)),
       publicar: async (arquivo, conteudo, mensagem, testar) => {
         try {
-          return await api('POST', `/api/orgs/${org}/escalas/${escala}/publicar`, { arquivo, conteudo, mensagem, testar })
+          const r = await api<ResultadoServidor>('POST', `/api/orgs/${org}/escalas/${escala}/publicar`, { arquivo, conteudo, mensagem, testar })
+          // A prévia aberta da demonstração precisa da sessão de demonstração: mesma tela, rota `#/demo/e/...`.
+          return emDemonstracao() && r.link ? { ...r, link: r.link.replace('#/e/', '#/demo/e/') } : r
         } catch (e) {
           return { ok: false, erro: mensagemDeErro(e), commits: [] }
         }
