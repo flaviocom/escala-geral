@@ -4,7 +4,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import { Copy, ExternalLink, Loader2, Plus, Save, Trash2, UserPlus } from 'lucide-react'
-import { api, quandoBR, type Catalogo, type EscalaResumo, type Organizacao, type PessoaCadastro } from './api'
+import { api, rotaPainel, quandoBR, type Catalogo, type EscalaResumo, type Organizacao, type PessoaCadastro } from './api'
 import { Botao, Cartao, Erro, ir, mensagemDeErro } from './Produto'
 
 /** Classes do campo de texto (lista de classes CSS, não prosa de tela). */
@@ -43,7 +43,7 @@ export const PainelOrg: React.FC<{ org: string }> = ({ org }) => {
   const salvarCadastro = () => executar(() => api('PUT', `/api/orgs/${org}/cadastro`, { pessoas }), 'Cadastro salvo. Nomes e situação já valem no link de cada escala.')
   const criarEscala = () => executar(async () => {
     const r = await api<{ escala: { id: string } }>('POST', `/api/orgs/${org}/escalas`, novaEscala)
-    ir(`/admin/${org}/${r.escala.id}`)
+    ir(rotaPainel(`${org}/${r.escala.id}`))
   }, 'Escala criada.')
 
   const lerLogo = (arquivo: File | undefined) => {
@@ -60,7 +60,7 @@ export const PainelOrg: React.FC<{ org: string }> = ({ org }) => {
       <div className="flex flex-wrap items-center gap-3">
         {o.identidade.logo && <img src={o.identidade.logo} alt="" className="h-12 w-12 rounded-xl object-contain" />}
         <div>
-          <a href="#/admin" className="text-xs font-semibold text-indigo-700 hover:underline" title="Voltar à lista de organizações">← Organizações</a>
+          <a href={`#${rotaPainel()}`} className="text-xs font-semibold text-indigo-700 hover:underline" title="Voltar à lista de organizações">← Organizações</a>
           <h1 className="text-2xl font-extrabold text-slate-900">{o.nome}</h1>
         </div>
       </div>
@@ -74,7 +74,7 @@ export const PainelOrg: React.FC<{ org: string }> = ({ org }) => {
               <div className="font-bold text-slate-900">{e.nome}</div>
               <div className="text-xs text-slate-500">{e.turnos} turnos · versão {e.versao} · publicada {quandoBR(e.publicadaEm)}</div>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Botao title="Gerar, publicar, mensagens, agenda e imagem" onClick={() => ir(`/admin/${org}/${e.id}`)}>Administrar</Botao>
+                <Botao title="Gerar, publicar, mensagens, agenda e imagem" onClick={() => ir(rotaPainel(`${org}/${e.id}`))}>Administrar</Botao>
                 <a href={`#/e/${org}/${e.id}`} title="Abre o link público" className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><ExternalLink className="h-4 w-4" /> Link</a>
                 <button title="Copia o link para mandar à equipe" onClick={() => navigator.clipboard?.writeText(e.link).then(() => setAviso('Link copiado.'))} className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Copy className="h-4 w-4" /> Copiar</button>
               </div>

@@ -15,6 +15,9 @@ export const VistaPublica: React.FC<{ org: string; escala: string; previa: boole
   useEffect(() => {
     const base = previa ? `/api/orgs/${org}/escalas/${escala}/previa/` : `/api/publico/${org}/${escala}/`
     setDados(null)
+    // Achado na prova de 01/01/2027: trocar de uma escala para outra pelo link mantinha o erro da
+    // anterior na tela ("não foi possível carregar…") até recarregar a página.
+    setErro(null)
     carregarDados(base)
       .then((d) => {
         document.title = `${d.config.identidade.titulo} — ${d.config.identidade.subtitulo}`

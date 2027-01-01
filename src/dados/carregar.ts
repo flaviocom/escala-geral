@@ -114,7 +114,9 @@ async function buscarJSON<T>(caminho: string, padrao: T | null = null, base = `$
     try {
       // `?v=` novo a cada tentativa: sem isso a segunda poderia ser servida do cache da primeira.
       const url = `${base}${caminho}?v=${Date.now()}-${tentativa}`
-      const resp = await fetch(url, { cache: 'no-store', credentials: 'same-origin' })
+      // Prévia aberta a partir da demonstração usa a sessão de demonstração (SOL-20261231-63).
+      const demo = typeof location !== 'undefined' && /^#?\/?demo(\/|$|\?)/.test(location.hash)
+      const resp = await fetch(url, { cache: 'no-store', credentials: 'same-origin', headers: demo ? { 'X-Escala-Sessao': 'demo' } : undefined })
 
       if (resp.ok) return (await resp.json()) as T
 

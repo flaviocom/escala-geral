@@ -18,6 +18,7 @@
 import type { Shift, ShiftType } from '../types/scheduler'
 import { BROTHERS } from '../types/scheduler'
 import { primeiraLetra } from '../utils/nomes'
+import { etiquetaDoTurno } from '../utils/rotuloTurno'
 
 const MESES = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO']
 const MES_CURTO = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ']
@@ -259,9 +260,11 @@ export function EscalaImagem({ shifts, geradoEm, porTurno = 3, identidade }: Dad
                       pegou; apareceu ao ABRIR a imagem gerada — como o "ENSAIO" cravado, e como o
                       "sem porteiros escalados" antes dele. A imagem tem de ser olhada.
                     */}
-                    {t.rotulo && t.rotulo !== TURNO[t.type].rotulo
-                      ? `${TURNO[t.type].rotulo}\n${t.rotulo}`
-                      : TURNO[t.type].rotulo}
+                    {(() => {
+                      // Regra única com a tela (SOL-20261231-63): "Dia"/"Noite" não repetem o período.
+                      const e = etiquetaDoTurno(t.type, t.rotulo, TURNO[t.type].rotulo)
+                      return e.detalhe ? `${e.principal}\n${e.detalhe}` : e.principal
+                    })()}
                     {/* Hora real, quando a malha a define — regra máxima do dono, 20/08/2026. */}
                     {t.horaInicio && (
                       <div style={{ fontSize: 11, fontWeight: 700, marginTop: 2, opacity: 0.85 }}>

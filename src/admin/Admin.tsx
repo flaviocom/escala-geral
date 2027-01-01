@@ -715,12 +715,17 @@ export const Admin: React.FC<{ dados: DadosPublicados }> = ({ dados: dadosInicia
             <p className="text-xs text-gray-500">{config.identidade.titulo} · {config.identidade.subtitulo}</p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <a href="#/" className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-3 py-2">
+            {/* No produto (SOL-20261231-63), o destino do servidor diz para onde os dois botões levam. */}
+            <a
+              href={destinoServidor()?.linkDoSite ?? '#/'}
+              title={destinoServidor()?.linkDoSite ? 'Abre o link público desta escala' : 'Abre o site da escala'}
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 px-3 py-2"
+            >
               Ver o site
             </a>
             <button
-              onClick={() => setSegredos(null)}
-              title="Sair e trancar o cofre"
+              onClick={() => { const d = destinoServidor(); if (d?.aoSair) d.aoSair(); else setSegredos(null) }}
+              title={destinoServidor()?.aoSair ? 'Fecha a montagem e volta à organização' : 'Sair e trancar o cofre'}
               className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100"
             >
               <LogOut className="w-5 h-5" />

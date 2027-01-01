@@ -18,6 +18,16 @@ export interface ResultadoServidor {
 export interface DestinoServidor {
   /** Nome curto da escala, para os textos da tela ("Plantão de enfermagem"). */
   rotulo: string
+  /**
+   * Para onde "Ver o site" leva no produto: o link público DESTA escala (`#/e/<org>/<escala>`).
+   * Antes de 01/01/2027 (SOL-20261231-63) o painel herdado apontava para `#/`, a página inicial.
+   */
+  linkDoSite?: string
+  /**
+   * O que o botão de sair do painel herdado faz no produto: voltar à organização. Antes ele só
+   * "trancava o cofre" do modo antigo — no produto não há cofre, então o botão não fazia nada útil.
+   */
+  aoSair?: () => void
   publicar(arquivo: string, conteudo: unknown, mensagem: string, testar: boolean): Promise<ResultadoServidor>
 }
 
