@@ -14,6 +14,16 @@ O único commit local que nunca tinha subido (`.graphifyignore`, 09/09/2026) foi
 a `main` local do FGOPC voltou a ser igual à `origin/main`. Antes/depois, motivo e método:
 [`docs/produto/REGISTRO_DE_CORRECOES.md`](docs/produto/REGISTRO_DE_CORRECOES.md).
 
+## 🧭 01/01/2027, noite — pesquisa dos campeões pronta; motor v3 começa (SOL-20261231-62 / -61)
+
+A pesquisa externa dos campeões de software de escalas (Brasil e mundo) está auditada em
+[`docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md`](docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md).
+Ela entra na `main` **junto com o primeiro PR de código que orienta**: a entrega 2 (motor v3,
+auditoria estatística, trava da documentação, rodízio por dia da semana, exceções por data e editor
+da malha), neste ramo `claude/motor-v3-0101`. Fonte a portar: `escala-porteiros` PRs #21, #22 e #25
+(`src/dominio/fatos-do-motor.ts`, `scripts/atualizar-doc-motor.mjs`). Já feito hoje: PR #4
+(`.graphifyignore`) e PR #5 (ajustes da prova: rótulo, ícone, sessão da demonstração, botões).
+
 ## 📤 31/12/2026, noite — envio real e cadastro liberados (SOL-20261231-64, DEC-20261231-08)
 
 Por decisão do Flavio (DEC-20261231-08, 19:52 SP), quem testar o produto entra com qualquer número,
