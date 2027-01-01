@@ -1,0 +1,28 @@
+# .graphifyignore — escrito em 09/09/2026
+# Tira do GRAFO o que não é o produto nem o conhecimento. Documentação (docs/, SPECS/, cofre/)
+# FICA de propósito: é a camada de conhecimento que o grafo precisa mostrar.
+#
+# Medido antes de escrever: mermaid.min.js sozinho ocupava 694 nós do charmway-erp, e os "hubs"
+# de escala-geral eram `_h`, `o`, `Y`, `n` — símbolos de bundle minificado.
+
+# saída de build e empacotamento
+dist/
+build/
+out/
+.next/
+.vercel/
+.turbo/
+coverage/
+node_modules/
+
+# arquivos minificados e bundles com hash
+*.min.js
+*.min.css
+*.bundle.js
+**/assets/index-*.js
+**/assets/index-*.css
+*.map
+
+# artefatos do próprio graphify e de outras ferramentas de grafo
+graphify-out/
+.codegraph/

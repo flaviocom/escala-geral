@@ -8,6 +8,12 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 🧹 01/01/2027 — `.graphifyignore` publicado (SOL-20261231-70)
+
+O único commit local que nunca tinha subido (`.graphifyignore`, 09/09/2026) foi publicado por PR e
+a `main` local do FGOPC voltou a ser igual à `origin/main`. Antes/depois, motivo e método:
+[`docs/produto/REGISTRO_DE_CORRECOES.md`](docs/produto/REGISTRO_DE_CORRECOES.md).
+
 ## 📤 31/12/2026, noite — envio real e cadastro liberados (SOL-20261231-64, DEC-20261231-08)
 
 Por decisão do Flavio (DEC-20261231-08, 19:52 SP), quem testar o produto entra com qualquer número,
