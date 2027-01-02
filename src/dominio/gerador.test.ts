@@ -9,8 +9,10 @@
  * era invisível porque ninguém rodava os dois juntos.
  */
 import { describe, expect, it } from 'vitest'
-import { gerar, gerarVariasVersoes, indiceDeJain, pisoTeorico } from './gerador'
+import { gerar, gerarVariasVersoes, indiceDeJain, normalizarPisoMinimo, PESO_COMPANHIA_PADRAO, pisoTeorico } from './gerador'
+import { conferirPorFora } from './conferencia-independente'
 import { construirGrade, MALHA_ATUAL } from './malha'
+import { diferencaEmDias } from './datas'
 import { validar } from './validacao'
 import { menorIntervalo } from './regras'
 import type { Configuracao, Pessoa } from './tipos'
@@ -307,8 +309,10 @@ describe('🔴 gerar várias versões sem quebrar a conferência', () => {
   })
 
   it('a PRIMEIRA versão é o guloso puro — a rede, caso as sorteadas saiam piores', () => {
-    const { versoes } = gerarVariasVersoes(base, 3, 3, 100)
-    const guloso = gerar(base)
+    // Desde SOL-20261230-50 a cascata liga o peso de companhia e passa a busca local nas melhores; sem a
+    // busca, a versão 0 continua sendo exatamente o guloso (com a companhia que a tela usa).
+    const { versoes } = gerarVariasVersoes(base, 3, 3, 100, undefined, { otimizar: false })
+    const guloso = gerar({ ...base, pesoCompanhia: PESO_COMPANHIA_PADRAO })
     if (!versoes[0].resultado.ok || !guloso.ok) throw new Error('não gerou')
     expect(JSON.stringify(versoes[0].resultado.bloco.turnos)).toBe(JSON.stringify(guloso.bloco.turnos))
     // `null`, e não `0`: ela não usou semente nenhuma, e registrar `0` fazia a lista mentir sobre
@@ -336,14 +340,16 @@ describe('🔴 gerar várias versões sem quebrar a conferência', () => {
   it('🔴 recusar uma escala devolve OUTRA — é o que o botão "Não gostei" promete', () => {
     const primeira = gerarVariasVersoes(base, 8, 3, 1)
     if (!primeira.melhor.ok) throw new Error('não gerou')
-    // A premissa do teste, medida e não suposta: sem exclusão, a semente nova devolve a MESMA
+    // A premissa do teste, medida e não suposta: sem exclusão, a MESMA chamada devolve a MESMA
     // escala. Sem esta linha, o teste de baixo passaria num fixture que já variava sozinho — foi
     // exatamente o que aconteceu na primeira tentativa, e o mutante injetado não derrubou nada.
-    const soComSemente = gerarVariasVersoes(base, 8, 3, 101)
+    // (Até 30/12/2026 a premissa era "semente nova, mesma escala": com a busca local e a companhia
+    // (SOL-20261230-50) a semente passou a mudar a escolha, então a premissa mede o caso que sobra.)
+    const soComSemente = gerarVariasVersoes(base, 8, 3, 1)
     if (!soComSemente.melhor.ok) throw new Error('não gerou')
     expect(JSON.stringify(soComSemente.melhor.bloco.turnos)).toBe(JSON.stringify(primeira.melhor.bloco.turnos))
 
-    const outra = gerarVariasVersoes(base, 8, 3, 101, primeira.melhor.bloco.turnos)
+    const outra = gerarVariasVersoes(base, 8, 3, 1, primeira.melhor.bloco.turnos)
     if (!outra.melhor.ok) throw new Error('não gerou')
     expect(JSON.stringify(outra.melhor.bloco.turnos)).not.toBe(JSON.stringify(primeira.melhor.bloco.turnos))
     // E a outra não pode ser QUALQUER outra: continua passando pelo catálogo duro inteiro.
@@ -371,5 +377,192 @@ describe('🔴 gerar várias versões sem quebrar a conferência', () => {
     expect(indiceDeJain([5, 5, 5, 5])).toBeCloseTo(1)
     expect(indiceDeJain([20, 1, 1, 1])).toBeLessThan(0.5)
     expect(indiceDeJain([])).toBe(1)
+  })
+})
+
+/*
+  🔴 DISTÂNCIA MÍNIMA CONFIGURÁVEL — pedido do Flavio em 03/11/2026: *"como que eu faço para ajustar o
+  piso para 2 dias?"*. As duas metades da prova: a trava RECUSA o que só fecharia abaixo do mínimo
+  (e diz que não deu), e APROVA o que cabe dentro dele.
+*/
+describe('distância mínima (pisoMinimo)', () => {
+  // Sábado e domingo à noite, 3 vagas cada, 3 pessoas: só fecha com todo mundo a 1 dia.
+  const MALHA_FDS = { regras: [{ diaSemana: 6, turnos: ['NOITE' as const] }, { diaSemana: 0, turnos: ['NOITE' as const] }] }
+  const apertado = (pisoMinimo?: number) => gerar({
+    inicio: '2026-09-05', fim: '2026-09-06',
+    grade: construirGrade({ inicio: '2026-09-05', fim: '2026-09-06', malha: MALHA_FDS, capacidadePadrao: 3 }),
+    pessoas: pessoas(3), elenco: pessoas(3).map((p) => p.id), malha: MALHA_FDS,
+    ...(pisoMinimo != null ? { pisoMinimo } : {}),
+  })
+
+  it('sem mínimo, desce até 1 — o comportamento de sempre', () => {
+    const r = apertado()
+    if (!r.ok) throw new Error(r.motivo)
+    expect(r.pisoAlcancado).toBe(1)
+  })
+
+  it('🔴 INFRATOR: com mínimo 2, recusa a escala que só fecharia a 1 dia — e diz por quê', () => {
+    const r = apertado(2)
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.motivo).toContain('distância mínima de 2 dias')
+    expect(r.pisosTentados).not.toContain(1)
+  })
+
+  it('✅ CONTROLE: com elenco folgado e mínimo 2, gera — e ninguém fica abaixo de 2', () => {
+    const lista = pessoas(16)
+    const r = gerar({ ...SET_DEZ, grade: gradePadrao(), pessoas: lista, elenco: lista.map((p) => p.id), malha: MALHA_ATUAL, pisoMinimo: 2 })
+    if (!r.ok) throw new Error(r.motivo)
+    expect(r.pisoAlcancado).toBeGreaterThanOrEqual(2)
+    const ctx = { bloco: r.bloco, pessoas: lista, ultimaEscalaAnterior: {}, config: CONFIG }
+    const medidos = lista.map((p) => menorIntervalo(ctx, p.id)).filter((m) => m != null)
+    expect(medidos).toHaveLength(16)
+    expect(medidos.every((m) => m! >= 2)).toBe(true)
+  })
+
+  it('mínimo acima do teto teórico ainda é tentado, não ignorado', () => {
+    const lista = pessoas(16)
+    const r = gerar({ ...SET_DEZ, grade: gradePadrao(), pessoas: lista, elenco: lista.map((p) => p.id), malha: MALHA_ATUAL, pisoMaximo: 3, pisoMinimo: 5 })
+    expect(r.pisosTentados[0]).toBe(5)
+  })
+})
+
+/*
+  🔴 ACHADOS DA AUDITORIA INDEPENDENTE DE 03/11/2026 — cada um vira caso antes do conserto valer.
+*/
+describe('distância mínima — achados da auditoria', () => {
+  const MALHA_FDS = { regras: [{ diaSemana: 6, turnos: ['NOITE' as const] }, { diaSemana: 0, turnos: ['NOITE' as const] }] }
+  const tres = pessoas(3)
+  const apertado = (pisoMinimo?: unknown) => gerar({
+    inicio: '2026-09-05', fim: '2026-09-06',
+    grade: construirGrade({ inicio: '2026-09-05', fim: '2026-09-06', malha: MALHA_FDS, capacidadePadrao: 3 }),
+    pessoas: tres, elenco: tres.map((p) => p.id), malha: MALHA_FDS,
+    ...(pisoMinimo !== undefined ? { pisoMinimo: pisoMinimo as number } : {}),
+  })
+  const CFG_FDS: Configuracao = { ...CONFIG, malhaPadrao: MALHA_FDS }
+
+  it('S3/S4: valor inválido no config vira 1 — e o laço termina', () => {
+    for (const ruim of [NaN, Infinity, -Infinity, 'abc', 0, -3, null, 1e999]) expect(normalizarPisoMinimo(ruim)).toBe(1)
+    expect(normalizarPisoMinimo('2')).toBe(2)
+    expect(normalizarPisoMinimo(2.7)).toBe(2)
+    for (const ruim of [NaN, Infinity, 'abc']) {
+      const r = apertado(ruim)
+      if (!r.ok) throw new Error(r.motivo)
+      expect(r.pisosTentados.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('o mínimo exigido viaja no bloco gerado', () => {
+    const lista = pessoas(16)
+    const r = gerar({ ...SET_DEZ, grade: gradePadrao(), pessoas: lista, elenco: lista.map((p) => p.id), malha: MALHA_ATUAL, pisoMinimo: 2 })
+    if (!r.ok) throw new Error(r.motivo)
+    expect(r.bloco.pisoMinimo).toBe(2)
+    const sem = apertado()
+    if (!sem.ok) throw new Error(sem.motivo)
+    expect(sem.bloco.pisoMinimo).toBeUndefined()
+  })
+
+  it('🔴 S1 INFRATOR: bloco que declara piso 1 mas EXIGE 2 é reprovado pelas DUAS réguas', () => {
+    const r = apertado()
+    if (!r.ok) throw new Error(r.motivo)
+    // É a forma da proposta do motor: declara o piso que mediu (1), herda a exigência do algoritmo.
+    const bloco = { ...r.bloco, origem: 'motor' as const, pisoMinimo: 2 }
+    const rel = validar({ bloco, pessoas: tres, ultimaEscalaAnterior: {}, config: CFG_FDS })
+    expect(rel.falhasDuras.map((f) => f.id)).toContain('D10')
+    const fora = conferirPorFora(bloco, tres, CFG_FDS, {}, {})
+    expect(fora.comFuro.flatMap((a) => a.furos).join(' | ')).toContain('distância mínima exigida é 2')
+  })
+
+  it('✅ S1 CONTROLE: o mesmo bloco SEM exigência passa nas duas', () => {
+    const r = apertado()
+    if (!r.ok) throw new Error(r.motivo)
+    const rel = validar({ bloco: r.bloco, pessoas: tres, ultimaEscalaAnterior: {}, config: CFG_FDS })
+    expect(rel.falhasDuras.map((f) => f.id)).not.toContain('D10')
+    const fora = conferirPorFora(r.bloco, tres, CFG_FDS, {}, {})
+    expect(fora.comFuro.flatMap((a) => a.furos).join(' | ')).not.toContain('distância mínima')
+  })
+})
+
+/*
+  🔴 A FRONTEIRA DA FRENTE — 03/11/2026. O dono gera qualquer período; se ele termina antes do que
+  está publicado, a escala nova encosta na que continua no ar. Medido nos dados reais: Donizete em
+  29/11 com 02/12 já publicado, 3 dias, abaixo do piso 4 do resto.
+*/
+describe('fronteira da frente (proximaEscalaPosterior)', () => {
+  const lista = pessoas(16)
+  const base = { ...SET_DEZ, grade: gradePadrao(), pessoas: lista, elenco: lista.map((p) => p.id), malha: MALHA_ATUAL }
+  // Todo mundo tem escala publicada no dia seguinte ao fim do período: quem cair perto do fim fica perto dela.
+  const amanhaDoFim = '2026-12-31'
+  const todosDepois = Object.fromEntries(lista.map((p) => [p.id, amanhaDoFim]))
+  const pertoDoFim = (r: ReturnType<typeof gerar>, piso: number) => {
+    if (!r.ok) throw new Error(r.motivo)
+    return r.bloco.turnos.flatMap((t) => t.pessoas.map((id) => ({ id, d: t.data })))
+      .filter((x) => diferencaEmDias(x.d, amanhaDoFim) < piso)
+  }
+
+  it('🔴 INFRATOR: sem a fronteira da frente, alguém fica colado na escala publicada depois', () => {
+    const r = gerar(base)
+    if (!r.ok) throw new Error(r.motivo)
+    expect(pertoDoFim(r, r.pisoAlcancado).length).toBeGreaterThan(0)
+  })
+
+  it('✅ CONTROLE: com ela, ninguém fica abaixo do piso — nem do lado de lá do fim', () => {
+    const r = gerar({ ...base, proximaEscalaPosterior: todosDepois })
+    if (!r.ok) throw new Error(r.motivo)
+    expect(pertoDoFim(r, r.pisoAlcancado)).toEqual([])
+  })
+})
+
+describe('fronteira da frente — validação e gravação (auditoria de 03/11/2026)', () => {
+  const MALHA_FDS = { regras: [{ diaSemana: 6, turnos: ['NOITE' as const] }, { diaSemana: 0, turnos: ['NOITE' as const] }] }
+  const tres = pessoas(3)
+  const CFG = { ...CONFIG, malhaPadrao: MALHA_FDS }
+  const r = gerar({
+    inicio: '2026-09-05', fim: '2026-09-05',
+    grade: construirGrade({ inicio: '2026-09-05', fim: '2026-09-05', malha: MALHA_FDS, capacidadePadrao: 3 }),
+    pessoas: tres, elenco: tres.map((p) => p.id), malha: MALHA_FDS,
+  })
+  if (!r.ok) throw new Error(r.motivo)
+  // Bloco de 1 dia, declara piso 1: o que decide é a escala publicada DEPOIS dele.
+  const bloco = { ...r.bloco, pisoAlcancado: 3 }
+
+  it('🔴 A1 INFRATOR: escala publicada no dia seguinte reprova D10 e a conferência independente', () => {
+    const colada = Object.fromEntries(tres.map((p) => [p.id, '2026-09-06']))
+    const rel = validar({ bloco, pessoas: tres, ultimaEscalaAnterior: {}, config: CFG, proximaEscalaPosterior: colada })
+    expect(rel.falhasDuras.map((f) => f.id)).toContain('D10')
+    expect(conferirPorFora(bloco, tres, CFG, {}, {}, colada).comFuro.length).toBeGreaterThan(0)
+  })
+
+  it('✅ A1 CONTROLE: escala publicada longe passa nas duas', () => {
+    const longe = Object.fromEntries(tres.map((p) => [p.id, '2026-09-20']))
+    const rel = validar({ bloco, pessoas: tres, ultimaEscalaAnterior: {}, config: CFG, proximaEscalaPosterior: longe })
+    expect(rel.falhasDuras.map((f) => f.id)).not.toContain('D10')
+  })
+
+  it('A4: a fronteira da frente usada fica gravada no bloco; sem ela, nada é gravado', () => {
+    const proxima = { p1: '2026-09-30' }
+    const porMes = { p1: { '2026-09': 1 } }
+    const com = gerar({
+      inicio: '2026-09-05', fim: '2026-09-06',
+      grade: construirGrade({ inicio: '2026-09-05', fim: '2026-09-06', malha: MALHA_FDS, capacidadePadrao: 1 }),
+      pessoas: tres, elenco: tres.map((p) => p.id), malha: MALHA_FDS,
+      proximaEscalaPosterior: proxima, escalasPorMesPosterior: porMes,
+    })
+    if (!com.ok) throw new Error(com.motivo)
+    expect(com.bloco.fronteiraDaFrente).toEqual({ proxima, porMes })
+    expect(r.bloco.fronteiraDaFrente).toBeUndefined()
+  })
+})
+
+describe('fronteira de trás gravada (2ª auditoria de 03/11/2026)', () => {
+  it('o bloco grava a fronteira de trás que recebeu — e não grava nada sem ela', () => {
+    const lista = pessoas(16)
+    const base = { ...SET_DEZ, grade: gradePadrao(), pessoas: lista, elenco: lista.map((p) => p.id), malha: MALHA_ATUAL }
+    const com = gerar({ ...base, ultimaEscalaAnterior: { p1: '2026-08-30' }, escalasPorMesAnterior: { p1: { '2026-08': 2 } } })
+    if (!com.ok) throw new Error(com.motivo)
+    expect(com.bloco.fronteiraDeTras).toEqual({ ultima: { p1: '2026-08-30' }, porMes: { p1: { '2026-08': 2 } } })
+    const sem = gerar(base)
+    if (!sem.ok) throw new Error(sem.motivo)
+    expect(sem.bloco.fronteiraDeTras).toBeUndefined()
   })
 })
