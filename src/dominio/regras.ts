@@ -740,7 +740,9 @@ const D11: Regra = {
         violacoes: [],
       }
 
-    const chaveBase = (t: Turno) => JSON.stringify([t.data, t.tipo, t.rotulo ?? ''])
+    // Dia sem escala: o rótulo é o NOME do evento, que blocos antigos gravaram em maiúsculas
+    // ("SANTA CEIA"); a grade de hoje usa o nome como foi digitado. Caixa não muda o turno.
+    const chaveBase = (t: Turno) => JSON.stringify([t.data, t.tipo, t.santaCeia ? (t.rotulo ?? '').toLocaleUpperCase('pt-BR') : t.rotulo ?? ''])
     const pendentes = ctx.bloco.turnos.slice()
     const faltando: Turno[] = []
     for (let i = 0; i < esperada.length; i++) {

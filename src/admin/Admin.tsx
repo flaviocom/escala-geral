@@ -1775,7 +1775,7 @@ const AbaGerar: React.FC<{
        * 🔴 MOTOR VERSÃO 3 (SOL-20261231-61, portado de escala-porteiros #21/#22): 24 versões, busca
        * local por limiar na melhor, companhia com peso, rodízio por dia da semana lido do histórico
        * publicado, e a escolhida tem de passar no MESMO juiz da aba Conferir. Medido nos dados de
-       * demonstração: o ano inteiro em ~5 s; três meses em menos de 2 s.
+       * demonstração: o ano inteiro em ~5 s (01/01/2027).
        */
       const anterior = fronteiraEm(deAgora)
       const historicoAnterior = historicoPublicadoAntes(dados.blocos, deAgora)

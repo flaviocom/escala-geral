@@ -8,6 +8,15 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 🧠 01/01/2027 — motor versão 3 e exceções por data (SOL-20261231-61 e SOL-20261231-62)
+
+O botão «Gerar escala» passou a usar o motor versão 3 do escala-porteiros: 24 versões, busca local por
+limiar, equilíbrio no ano inteiro, rodízio por dia da semana lido do publicado, todas as sequências no
+mesmo dia contadas e o juiz da aba Conferir na escolha. A aba Malha ganhou as exceções por data
+(cancelar, mover, dia extra). A documentação do motor tem um bloco gerado pelo próprio motor e
+conferido no CI. Tudo em [`docs/produto/MOTOR_V3.md`](docs/produto/MOTOR_V3.md); a pesquisa de
+campeões está em [`docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md`](docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md).
+
 ## 🧹 01/01/2027 — `.graphifyignore` publicado (SOL-20261231-70)
 
 O único commit local que nunca tinha subido (`.graphifyignore`, 09/09/2026) foi publicado por PR e

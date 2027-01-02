@@ -16,6 +16,7 @@ import { Clock, Plus, Trash2 } from 'lucide-react'
 import type { Configuracao, RegraMalha, TipoTurno } from '../dominio/tipos'
 import { ROTULO_TURNO } from '../dominio/tipos'
 import { NOMES_DIA } from '../dominio/datas'
+import { ExcecoesDaMalha } from './ExcecoesDaMalha'
 
 const TURNOS_POSSIVEIS: TipoTurno[] = ['MANHA', 'TARDE', 'NOITE']
 
@@ -64,7 +65,7 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
 
   return (
     <Cartao
-      titulo="Malha — dias, turnos e horários"
+      titulo="Malha — dias, turnos, horários e exceções por data"
       subtitulo={`Cada linha é um evento recorrente. "${config.identidade.pessoa.plural}" só é convocado(a) nos dias e turnos daqui — editar aqui não muda nenhuma escala já gerada, só as próximas.`}
     >
       <div className="space-y-2 mb-4">
@@ -284,6 +285,12 @@ export const AbaMalha: React.FC<{ config: Configuracao; aoMudarConfig: (c: Confi
       >
         <Plus size={15} /> Acrescentar evento à malha
       </button>
+
+      <ExcecoesDaMalha
+        malha={config.malhaPadrao}
+        capacidadePadrao={config.capacidadePadrao}
+        aoMudar={(m) => aoMudarConfig({ ...config, malhaPadrao: m })}
+      />
     </Cartao>
   )
 }
