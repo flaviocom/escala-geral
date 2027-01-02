@@ -140,8 +140,8 @@ class Aplicacao:
             ("POST", r"/api/auth/entrar", self.entrar, False),
             ("GET", r"/api/auth/sessao", self.ver_sessao, False),
             ("POST", r"/api/auth/sair", self.sair, False),
-            ("GET", r"/api/receber/(?P<token>[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.pagina_receber, False),
-            ("POST", r"/api/receber/(?P<token>[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.mudar_receber, False),
+            ("GET", r"/api/receber/(?P<token>[A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.pagina_receber, False),
+            ("POST", r"/api/receber/(?P<token>[A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{8,40}\.[0-9a-f]{20})", self.mudar_receber, False),
             ("POST", r"/api/demo/entrar", self.demo_entrar, False),
             ("POST", r"/api/demo/reiniciar", self.demo_reiniciar, False),
             ("GET", r"/api/demo/mensagens", self.demo_mensagens, False),
@@ -537,27 +537,26 @@ class Aplicacao:
 
     def pagina_receber(self, req, token, **_):
         """GET só MOSTRA a página: a pré-visualização de link do WhatsApp faz GET e não pode descadastrar ninguém."""
-        tel = self.saida.nao_receber.telefone_do_token(token)
-        if not tel:
+        alvo = self.saida.nao_receber.resolver(token)  # link opaco ou o antigo em base64 (SOL-20261231-76)
+        if not alvo:
             raise ErroRequisicao(404, "link inválido")
-        fora = self.saida.nao_receber.bloqueado(tel)
+        fora = self.saida.nao_receber.bloqueado_link(token)
         acao, botao = ("voltar", "Quero voltar a receber") if fora else ("sair", "Não quero mais receber")
         situacao = ("Este número <strong>não recebe</strong> mensagens do escala-geral." if fora else
                     "Este número <strong>recebe</strong> lembretes e avisos das escalas em que está cadastrado.")
         return self._pagina("Mensagens do escala-geral", (
-            f"<p>WhatsApp {envio.mascarar_telefone(tel)}.</p><p>{situacao}</p>"
+            f"<p>WhatsApp ****-{alvo['fim']}.</p><p>{situacao}</p>"
             f"<form method='post'><input type='hidden' name='acao' value='{acao}'>"
             f"<button type='submit' title='{botao}'>{botao}</button></form>"
             "<p class='s'>Vale para todas as escalas. Códigos de acesso que você mesmo pedir continuam chegando.</p>"))
 
     def mudar_receber(self, req, token, corpo, **_):
-        tel = self.saida.nao_receber.telefone_do_token(token)
-        if not tel:
+        if not self.saida.nao_receber.resolver(token):
             raise ErroRequisicao(404, "link inválido")
         acao = (corpo or {}).get("acao")
         if acao not in ("sair", "voltar"):
             raise ErroRequisicao(400, "ação inválida")
-        self.saida.nao_receber.marcar(tel, sair=acao == "sair")
+        self.saida.nao_receber.marcar_link(token, sair=acao == "sair")
         if getattr(req, "formulario", False):
             texto = ("Pronto: este número não recebe mais mensagens do escala-geral." if acao == "sair" else
                      "Pronto: este número volta a receber as mensagens das escalas em que está cadastrado.")
