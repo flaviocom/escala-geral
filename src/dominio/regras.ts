@@ -25,6 +25,7 @@ import {
 } from './datas'
 import { ROTULO_TURNO, type Bloco, type Configuracao, type Pessoa, type TipoTurno, type Turno } from './tipos'
 import { construirGrade } from './malha'
+import { sequenciasNoDia } from './estatisticas'
 
 export type Familia = 'DURA' | 'QUALIDADE'
 export type Status = 'ok' | 'falha' | 'aviso'
@@ -57,10 +58,22 @@ export interface Contexto {
    */
   ultimaEscalaAnterior: Record<string, DataISO>
   /**
+   * Datas publicadas de cada pessoa ANTES do início do bloco (SOL-20261230-35). Q3 usa para enxergar
+   * uma sequência no mesmo dia da semana que começou no bloco anterior. Ausente = usa o histórico
+   * gravado no próprio bloco (`bloco.rodizio.historico`) e, na falta dele, só `ultimaEscalaAnterior`.
+   */
+  historicoAnterior?: Record<string, DataISO[]>
+  /**
    * Quantas escalas cada pessoa JÁ tem em cada mês, nos blocos publicados antes deste.
    * Sem isto, o teto mensal é conferido bloco a bloco e o mês que o irmão vive estoura. Ver D7.
    */
   escalasPorMesAnterior?: Record<string, Record<string, number>>
+  /**
+   * A próxima escala JÁ PUBLICADA de cada pessoa, depois do fim do bloco — a fronteira da frente
+   * (03/11/2026). Sem ela, um período que termina antes do que está no ar passava na validação
+   * mesmo com alguém colado na escala que continua publicada (troca manual ou proposta do motor).
+   */
+  proximaEscalaPosterior?: Record<string, DataISO>
   /**
    * 🔴 A CONFIGURAÇÃO — entrou em 04/08/2026, por auditoria independente, e o motivo importa.
    *
@@ -156,6 +169,9 @@ export function datasDaPessoa(ctx: Contexto, pessoaId: string, comAnterior = tru
     .map((t) => t.data)
   const anterior = ctx.ultimaEscalaAnterior[pessoaId]
   if (comAnterior && anterior) datas.push(anterior)
+  // As fronteiras andam juntas: quem considera a de trás considera também a da frente.
+  const posterior = ctx.proximaEscalaPosterior?.[pessoaId]
+  if (comAnterior && posterior) datas.push(posterior)
   return [...new Set(datas)].sort()
 }
 
@@ -480,8 +496,9 @@ const D8: Regra = {
  * decisão é REPROVAR. Falhar fechado é a única saída honesta — sem o calendário, uma regra que
  * "aprova porque não tinha o que conferir" é indistinguível de uma regra desligada.
  */
-function gradeEsperada(ctx: Contexto): Turno[] | null | 'data-impossivel' {
+function gradeEsperada(ctx: Contexto, capacidadePadrao?: number): Turno[] | null | 'data-impossivel' {
   if (!ctx.config) return null
+  const capacidade = capacidadePadrao ?? ctx.config.capacidadePadrao
   /*
     🔴 `construirGrade` passou a RECUSAR data impossível em 05/08/2026 (ver lá o porquê). Uma regra,
     porém, não pode estourar: quem chama a validação espera um relatório, e um erro atravessando D11
@@ -493,7 +510,7 @@ function gradeEsperada(ctx: Contexto): Turno[] | null | 'data-impossivel' {
       inicio: ctx.bloco.inicio,
       fim: ctx.bloco.fim,
       malha: ctx.bloco.malha,
-      capacidadePadrao: ctx.config.capacidadePadrao,
+      capacidadePadrao: capacidade,
       eventosSemEscala: ctx.config.eventosSemEscala,
     })
   } catch {
@@ -630,23 +647,34 @@ const D10: Regra = {
   explicacao:
     'O intervalo mínimo que esta escala afirma ter garantido é conferido pessoa por pessoa. Serve para o número anunciado não ser maior do que a realidade.',
   avaliar(ctx) {
-    const piso = ctx.bloco.pisoAlcancado
-    if (piso == null)
+    /*
+      🔴 O MÍNIMO EXIGIDO TAMBÉM É COBRADO — auditoria independente de 03/11/2026. A proposta do
+      motor declara como piso o que MEDIU; sem isto, uma proposta a 1 dia passava com "piso 1" mesmo
+      com o dono tendo exigido 2. Vale o maior entre o declarado e o exigido no próprio bloco.
+    */
+    const declarado = ctx.bloco.pisoAlcancado
+    const exigido = ctx.bloco.pisoMinimo ?? null
+    const piso = Math.max(declarado ?? 0, exigido ?? 0)
+    if (piso === 0)
       return {
         id: D10.id, titulo: D10.titulo, familia: 'DURA', status: 'ok',
         medida: 'piso não declarado (bloco importado) — nada a conferir', violacoes: [],
       }
+    const deOnde = exigido != null && exigido >= (declarado ?? 0) ? 'a distância mínima exigida' : 'o piso que o bloco declara'
     const v: Violacao[] = []
     for (const p of pessoasDoBloco(ctx)) {
       const min = menorIntervalo(ctx, p.id)
       if (min != null && min < piso)
         v.push({
           pessoaId: p.id,
-          mensagem: `${p.nome} tem intervalo mínimo de ${min} dia(s), abaixo do piso de ${piso} que o bloco declara`,
+          mensagem: `${p.nome} tem intervalo mínimo de ${min} dia(s), abaixo de ${piso} — ${deOnde}`,
         })
     }
     return ok(
-      { id: D10.id, titulo: D10.titulo, familia: 'DURA', medida: `piso declarado: ${piso} dia(s)` },
+      {
+        id: D10.id, titulo: D10.titulo, familia: 'DURA',
+        medida: `piso declarado: ${declarado ?? '-'} dia(s)` + (exigido != null ? ` · mínimo exigido: ${exigido}` : ''),
+      },
       v,
     )
   },
@@ -674,7 +702,8 @@ const D11: Regra = {
   explicacao:
     'A escala cobre todos os dias e turnos que o período exige — nem falta dia, nem sobra dia que não é de culto. É o que impede publicar uma escala vazia ou pela metade.',
   avaliar(ctx) {
-    const esperada = gradeEsperada(ctx)
+    // -1 identifica regra sem capacidade explícita e preserva a capacidade gravada no turno.
+    const esperada = gradeEsperada(ctx, -1)
     if (esperada === 'data-impossivel')
       return {
         id: D11.id, titulo: D11.titulo, familia: 'DURA', status: 'falha',
@@ -711,18 +740,30 @@ const D11: Regra = {
         violacoes: [],
       }
 
-    const chave = (t: Turno) => `${t.data}|${t.tipo}`
-    const noBloco = new Set(ctx.bloco.turnos.map(chave))
-    const devidos = new Set(esperada.map(chave))
-    const faltando = esperada.filter((t) => !noBloco.has(chave(t)))
-    const sobrando = ctx.bloco.turnos.filter((t) => !devidos.has(chave(t)))
+    // Dia sem escala: o rótulo é o NOME do evento, que blocos antigos gravaram em maiúsculas
+    // ("SANTA CEIA"); a grade de hoje usa o nome como foi digitado. Caixa não muda o turno.
+    const chaveBase = (t: Turno) => JSON.stringify([t.data, t.tipo, t.santaCeia ? (t.rotulo ?? '').toLocaleUpperCase('pt-BR') : t.rotulo ?? ''])
+    const pendentes = ctx.bloco.turnos.slice()
+    const faltando: Turno[] = []
+    for (let i = 0; i < esperada.length; i++) {
+      const t = esperada[i]
+      const capacidadeExplicita = t.capacidade !== -1
+      const indice = pendentes.findIndex((real) => chaveBase(real) === chaveBase(t) &&
+        (!capacidadeExplicita || real.capacidade === t.capacidade))
+      if (indice < 0) faltando.push(t)
+      else pendentes.splice(indice, 1)
+    }
+    const sobrando = pendentes
 
     // Poucos exemplos, e o total ao lado: cem violações iguais não informam mais que três.
-    for (const t of faltando.slice(0, 5))
-      v.push({ data: t.data, mensagem: `falta o turno de ${formatarBR(t.data)} ${ROTULO_TURNO[t.tipo]}` })
+    for (let i = 0; i < Math.min(faltando.length, 5); i++) {
+      const t = faltando[i]
+      const capacidadeExplicita = t.capacidade !== -1
+      v.push({ data: t.data, mensagem: `falta o turno de ${formatarBR(t.data)} ${ROTULO_TURNO[t.tipo]}${t.rotulo ? ` (${t.rotulo})` : ''}${capacidadeExplicita ? ` com ${t.capacidade} vaga(s)` : ''}` })
+    }
     if (faltando.length > 5) v.push({ mensagem: `… e mais ${faltando.length - 5} turno(s) faltando` })
     for (const t of sobrando.slice(0, 5))
-      v.push({ data: t.data, mensagem: `${formatarBR(t.data)} ${ROTULO_TURNO[t.tipo]} não é dia de culto nesta malha` })
+      v.push({ data: t.data, mensagem: `${formatarBR(t.data)} ${ROTULO_TURNO[t.tipo]}${t.rotulo ? ` (${t.rotulo})` : ''} com ${t.capacidade} vaga(s) não corresponde a uma regra da malha` })
     if (sobrando.length > 5) v.push({ mensagem: `… e mais ${sobrando.length - 5} turno(s) sobrando` })
 
     return ok(
@@ -915,10 +956,47 @@ const Q3: Regra = {
   titulo: 'Variedade de dia da semana — ninguém preso sempre no mesmo dia',
   familia: 'QUALIDADE',
   explicacao:
-    'Ninguém preso sempre no mesmo dia da semana — quem sempre pega sábado acaba nunca indo ao culto de domingo com a família. Avisa quando mais de 70% das escalas de alguém caem no mesmo dia da semana; só avalia quem tem 4 escalas ou mais, porque abaixo disso a proporção não significa nada.',
+    'Ninguém preso sempre no mesmo dia da semana — quem sempre pega sábado acaba nunca indo ao culto de domingo com a família. Avisa em dois casos: cada vez que alguém fica 4 semanas seguidas ou mais no mesmo dia da semana (contando o fim do período anterior; cada sequência é um aviso, mesmo que a pessoa já tenha outra), e quando mais de 70% das escalas de alguém caem no mesmo dia; a proporção só vale para quem tem 4 escalas ou mais. É aviso, não reprovação: o gerador prefere variar o dia, mas completa a escala quando falta gente.',
   avaliar(ctx) {
     const violacoes: Violacao[] = []
     let avaliadas = 0
+    let maiorSequencia = 0
+    let seq3 = 0
+    let seq4Criadas = 0
+    let seq4Herdadas = 0
+    /*
+      🔴 SEQUÊNCIAS NO MESMO DIA DA SEMANA — SOL-20261230-35 / DEC-20261230-17 (30/12/2026).
+
+      A proporção sozinha não via o caso que o Flavio mediu: 7 quartas seguidas de 16/12/2026 a
+      27/01/2027, metade em cada bloco. Aqui se conta, por pessoa, quantas semanas SEGUIDAS ela serviu
+      no mesmo dia da semana, juntando o histórico anterior ao bloco — e só se avisa a sequência que
+      toca o bloco. Quem só pode em UM dia da semana fica de fora, pela mesma razão da proporção
+      abaixo: a sequência é a própria restrição dele, e acusá-la treinaria a ignorar o aviso.
+    */
+    const historico = ctx.historicoAnterior ?? ctx.bloco.rodizio?.historico ?? {}
+    for (const p of pessoasDoBloco(ctx)) {
+      if (p.restricoes.diasPermitidos && p.restricoes.diasPermitidos.length <= 1) continue
+      const servidos = new Set<DataISO>(historico[p.id] ?? [])
+      const anterior = ctx.ultimaEscalaAnterior[p.id]
+      if (anterior) servidos.add(anterior)
+      for (const t of ctx.bloco.turnos) if (!t.santaCeia && t.pessoas.includes(p.id)) servidos.add(t.data)
+      // A mesma régua das telas de estatística — fonte única em `estatisticas.ts`.
+      // 🔴 R1 (SOL-20261230-51, 31/12/2026): TODAS as sequências, não só a pior da pessoa. Contar uma por
+      // pessoa escondeu 5 sequências de 4 domingos em 2027 atrás das 2 que vinham de dezembro.
+      for (const seq of sequenciasNoDia(servidos, ctx.bloco.inicio, ctx.bloco.fim)) {
+        if (seq.semanas > maiorSequencia) maiorSequencia = seq.semanas
+        if (seq.semanas === 3) seq3++
+        if (seq.semanas < LIMIAR_SEQUENCIA_NO_DIA) continue
+        const herdada = seq.inicio < ctx.bloco.inicio
+        if (herdada) seq4Herdadas++
+        else seq4Criadas++
+        violacoes.push({
+          pessoaId: p.id,
+          data: seq.fim,
+          mensagem: `${p.nome}: ${seq.semanas} semanas seguidas, sempre em ${NOMES_DIA[seq.diaSemana]} (${formatarBR(seq.inicio)} a ${formatarBR(seq.fim)})${herdada ? ' — começou antes do período' : ''}`,
+        })
+      }
+    }
     for (const p of pessoasDoBloco(ctx)) {
       // Quem tem dia restrito não tem escolha: cobrar variedade dele seria cobrar
       // que ele viole a própria restrição.
@@ -939,11 +1017,14 @@ const Q3: Regra = {
     return {
       id: Q3.id, titulo: Q3.titulo, familia: 'QUALIDADE',
       status: violacoes.length ? 'aviso' : 'ok',
-      medida: `${avaliadas} pessoa(s) sem dia restrito avaliada(s)`,
+      medida: `maior sequência no mesmo dia da semana: ${maiorSequencia} semana(s) · sequências de 4+ semanas: ${seq4Criadas + seq4Herdadas} (${seq4Criadas} criada(s) no período, ${seq4Herdadas} vinda(s) de antes) · sequências de 3 semanas: ${seq3} · ${avaliadas} pessoa(s) sem dia restrito avaliada(s) na proporção`,
       violacoes,
     }
   },
 }
+
+/** A partir de quantas semanas seguidas no mesmo dia da semana a Q3 avisa (DEC-20261230-17). */
+export const LIMIAR_SEQUENCIA_NO_DIA = 4
 
 const Q4: Regra = {
   id: 'Q4',

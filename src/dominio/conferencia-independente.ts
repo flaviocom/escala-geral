@@ -77,6 +77,8 @@ export function conferirPorFora(
   ultimaEscalaAnterior: Record<string, DataISO> = {},
   /** Quantas escalas cada pessoa já tem em cada mês, nos blocos anteriores. Ver a promessa 6. */
   escalasPorMesAnterior: Record<string, Record<string, number>> = {},
+  /** A próxima escala já publicada de cada pessoa, depois do fim do bloco (03/11/2026). */
+  proximaEscalaPosterior: Record<string, DataISO> = {},
 ): RelatorioIndependente {
   const achados: AchadoIndependente[] = []
   const registrar = (promessa: string, furos: string[], veredito: string) =>
@@ -321,7 +323,11 @@ export function conferirPorFora(
     /** Todos os que EMPATAM no mínimo — o empate é a regra aqui, não a exceção. */
     let noMinimo: string[] = []
     for (const l of ativas) {
-      const datas = [...new Set([...(ultimaEscalaAnterior[l.pessoa.id] ? [ultimaEscalaAnterior[l.pessoa.id]] : []), ...l.datas])].sort()
+      const datas = [...new Set([
+        ...(ultimaEscalaAnterior[l.pessoa.id] ? [ultimaEscalaAnterior[l.pessoa.id]] : []),
+        ...l.datas,
+        ...(proximaEscalaPosterior[l.pessoa.id] ? [proximaEscalaPosterior[l.pessoa.id]] : []),
+      ])].sort()
       for (let i = 1; i < datas.length; i++) {
         const d = diferencaEmDias(datas[i - 1], datas[i])
         if (d <= 0) continue
@@ -333,6 +339,10 @@ export function conferirPorFora(
     const piso = bloco.pisoAlcancado
     if (piso != null && menor < piso)
       furos.push(`o bloco declara piso de ${piso} dia(s), e o menor intervalo real é ${menor} — ${noMinimo.length} pessoa(s): ${quem}`)
+    // A segunda régua também cobra o mínimo EXIGIDO (auditoria de 03/11/2026), não só o declarado.
+    const exigido = bloco.pisoMinimo
+    if (exigido != null && menor < exigido)
+      furos.push(`a distância mínima exigida é ${exigido} dia(s), e o menor intervalo real é ${menor} — ${noMinimo.length} pessoa(s): ${quem}`)
     registrar('O espaçamento declarado é o espaçamento real', furos,
       menor === Infinity
         ? 'ninguém com duas escalas'

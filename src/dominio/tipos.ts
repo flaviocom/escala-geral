@@ -53,6 +53,15 @@ export interface Restricoes {
   tetoMensal?: number
   /** Intervalos de ausência. */
   ausencias?: Ausencia[]
+  /**
+   * 🔴 AS RESTRIÇÕES DE ANTES, com a data até quando valeram (SOL-20261230-50, 30/12/2026).
+   *
+   * Restrição nova vale para as PRÓXIMAS gerações. A escala já publicada foi feita com a regra que
+   * valia no dia: conferi-la com a de hoje reprovaria um bloco que estava certo quando foi gerado (o
+   * Elson, até 30/12/2026, podia qualquer dia menos quarta). Um bloco gerado em `geradoEm ≤ ate`, e
+   * que não gravou `restricoesDaGeracao`, é conferido e refeito com estas. O gerador nunca as usa.
+   */
+  anteriores?: { ate: DataISO; restricoes: Omit<Restricoes, 'anteriores'> }[]
 }
 
 export interface Pessoa {
@@ -67,6 +76,7 @@ export interface Pessoa {
   /**
    * Nome completo, para SAUDAR a pessoa na mensagem do WhatsApp — ex.: "Carlos Henrique" em vez do
    * `nome` curto que a tela de escala usa. Ausente ou vazio: a mensagem usa `nome` mesmo (S-063/S-064).
+   * No produto com servidor (escalas.charmway.com.br), o telefone vive só no servidor.
    */
   nomeCompleto?: string
   /**
@@ -123,8 +133,30 @@ export interface RegraMalha {
   horaFim?: string
 }
 
+/**
+ * 🔴 EXCEÇÃO PONTUAL POR DATA — SOL-20261230-35 / DEC-20261230-17 (30/12/2026).
+ *
+ * A recorrência (`regras`) diz o que acontece TODA semana ou todo mês. A exceção mexe numa ocorrência
+ * só, e a recorrência segue normal nas outras:
+ *
+ *   • `cancelar` — tira os turnos daquela data (todos, ou só o turno/rótulo indicado);
+ *   • `mover`    — leva a ocorrência de `data` para `para`, com o mesmo tipo, rótulo e quantidade.
+ *                  No rodízio e nas estatísticas vale o dia da semana da data NOVA;
+ *   • `extra`    — acrescenta um turno avulso (ensaio, batismo, culto extra) com quantidade livre.
+ *
+ * Mora DENTRO da malha, e não ao lado dela, de propósito: a malha viaja gravada em cada bloco, e é
+ * isso que permite refazer um bloco byte a byte (`npm run refazer`) e conferir a grade (D10/D11).
+ * Exemplo real: o Ensaio Local de janeiro/2027 foi movido de 02/01 para 16/01 pelo cooperador.
+ */
+export type ExcecaoMalha =
+  | { tipo: 'cancelar'; data: DataISO; turno?: TipoTurno; rotulo?: string; motivo?: string }
+  | { tipo: 'mover'; data: DataISO; para: DataISO; turno?: TipoTurno; rotulo?: string; motivo?: string }
+  | { tipo: 'extra'; data: DataISO; turno: TipoTurno; capacidade: number; rotulo?: string; motivo?: string }
+
 export interface Malha {
   regras: RegraMalha[]
+  /** Exceções por data. Ausente ou vazio = só a recorrência. */
+  excecoes?: ExcecaoMalha[]
 }
 
 /**
@@ -195,6 +227,61 @@ export interface Bloco {
   origem: OrigemBloco
   /** Maior piso de distanciamento que coube. `null` quando desconhecido (bloco importado). */
   pisoAlcancado: number | null
+  /**
+   * A distância mínima que estava EXIGIDA quando este bloco foi gerado (`Configuracao.pisoMinimo`).
+   * Gravada no bloco, e não lida da configuração na hora de conferir, para que mudar o mínimo hoje
+   * não reprove blocos que já foram publicados com outro. Ausente = nenhuma exigência além do piso.
+   * Auditoria independente de 03/11/2026: sem isto, uma proposta do motor abaixo do mínimo passava.
+   */
+  pisoMinimo?: number
+  /**
+   * A FRONTEIRA DA FRENTE que valia quando o bloco foi gerado (03/11/2026): a próxima escala
+   * publicada de cada pessoa depois do fim, e quantas escalas cada uma já tinha nos meses que
+   * continuam no ar. Gravada porque, ao contrário da de trás, ela MUDA quando alguém publica outro
+   * período à frente — e sem ela o bloco deixaria de ser reproduzível (`npm run refazer`).
+   */
+  fronteiraDaFrente?: { proxima: Record<string, string>; porMes: Record<string, Record<string, number>> }
+  /**
+   * E a de TRÁS, pelo mesmo motivo (2ª auditoria de 03/11/2026): com períodos gerados em qualquer
+   * ordem, publicar depois um período ANTERIOR a este muda o "antes" dele. Gravada, o refazer usa a
+   * que valeu; ausente (blocos de antes disto), deriva dos outros blocos como sempre fez.
+   */
+  fronteiraDeTras?: { ultima: Record<string, string>; porMes: Record<string, Record<string, number>> }
+  /**
+   * O RODÍZIO POR DIA DA SEMANA que valeu nesta geração (SOL-20261230-35): o peso e o histórico real
+   * lido antes do início. Gravado pelo mesmo motivo das fronteiras: refazer o bloco byte a byte.
+   * Ausente = bloco anterior ao rodízio (peso 0, o gerador antigo).
+   */
+  rodizio?: { peso: number; historico?: Record<string, string[]> }
+  /**
+   * A VARIEDADE DE COMPANHIA que valeu nesta geração (SOL-20261230-50): o peso e os pares do histórico
+   * real (`"a|b"` → vezes juntos). Ausente = bloco anterior a ela (peso 0).
+   */
+  companhia?: { peso: number; historico?: Record<string, number> }
+  /**
+   * A BUSCA LOCAL que rodou depois da construção (SOL-20261230-50). Gravada para o refazer repetir os
+   * mesmos movimentos. Ausente = escala saída direto do guloso/GRASP.
+   */
+  otimizacao?: {
+    versao: number; passadas: number; janelaDias: number; maxAvaliacoes: number; piso: number
+    /** Versão 2 em diante (SOL-20261230-51): a fase de aceitação por limiar. Ausente = versão 1. */
+    iteracoes?: number; semente?: number; limiarInicial?: number
+  }
+  /** Tamanho da lista restrita do GRASP, quando diferente de 3 (o padrão de sempre). */
+  candidatos?: number
+  /**
+   * 🔴 AS RESTRIÇÕES QUE VALERAM NA GERAÇÃO, por pessoa do elenco (SOL-20261230-50).
+   *
+   * O refazer lia o cadastro ATUAL: quando a regra do Elson mudou em 30/12/2026, o bloco de 2027 deixou
+   * de ser reproduzível sem que o algoritmo tivesse mudado. Gravadas, a reprodução volta a depender só
+   * do que o bloco registra. Ausente = bloco anterior a isto (o refazer usa o cadastro declarado).
+   */
+  restricoesDaGeracao?: Record<string, Pessoa['restricoes']>
+  /**
+   * Pedaço de um bloco cortado por uma geração posterior (cabeça ou cauda). Os turnos são os
+   * publicados, intocados — mas já não são o resultado INTEIRO de uma geração, então não se refazem.
+   */
+  recortado?: true
   elenco: string[]
   malha: Malha
   turnos: Turno[]
@@ -223,6 +310,22 @@ export interface Bloco {
   semente?: number
 }
 
+/**
+ * As pessoas com as restrições que valiam quando o bloco foi GERADO — para conferir e refazer uma
+ * escala publicada como ela foi feita (SOL-20261230-50). Ordem: as gravadas no bloco; senão a mais
+ * antiga de `restricoes.anteriores` cujo `ate` cobre `geradoEm`; senão as de hoje.
+ */
+export function pessoasDaGeracao(pessoas: Pessoa[], bloco: Pick<Bloco, 'restricoesDaGeracao' | 'geradoEm'>): Pessoa[] {
+  return pessoas.map((p) => {
+    const gravada = bloco.restricoesDaGeracao?.[p.id]
+    if (gravada) return { ...p, restricoes: gravada }
+    const anterior = (p.restricoes.anteriores ?? [])
+      .filter((r) => bloco.geradoEm <= r.ate)
+      .sort((a, b) => (a.ate < b.ate ? -1 : 1))[0]
+    return anterior ? { ...p, restricoes: anterior.restricoes } : p
+  })
+}
+
 export interface ArquivoBlocos {
   versao: 1
   blocos: Bloco[]
@@ -235,6 +338,16 @@ export interface ArquivoBlocos {
 export interface Configuracao {
   versao: 1
   capacidadePadrao: number
+  /**
+   * Menor distância, em dias, que se aceita entre duas escalas da mesma pessoa. Ausente = 1, o
+   * comportamento de sempre: o gerador desce o piso até caber.
+   *
+   * Pedido do Flavio em 03/11/2026, depois de gerar várias vezes e ver escalas a 1 dia de distância:
+   * *"1 dia de distância é muito pouco (…) como que eu faço para ajustar o piso para 2 dias?"*. Com
+   * ele em 2, o gerador continua buscando o maior piso possível, mas para em 2 — e, se não couber,
+   * **declara que não foi possível** em vez de aceitar 1 em silêncio (regra 5 do `AGENTS.md`).
+   */
+  pisoMinimo?: number
   malhaPadrao: Malha
   /**
    * Dias sem escala — generalização de "Santa Ceia" (o nome original, cravado, de quando este
@@ -306,4 +419,14 @@ export interface Configuracao {
     /** Enviada na véspera do dia em que a pessoa está escalada. */
     vespera: string
   }
+}
+
+/**
+ * O mínimo vem de `config.json`, que pode ser editado à mão. Texto, `NaN` ou `Infinity` (um `1e999`
+ * no JSON) faziam o laço do piso não rodar ou nunca terminar — auditoria independente, 03/11/2026.
+ * Fora de [1, 365], ou não numérico, vira 1: o comportamento de quando o campo não existe.
+ */
+export function normalizarPisoMinimo(valor: unknown): number {
+  const n = Math.floor(Number(valor))
+  return Number.isFinite(n) && n >= 1 && n <= 365 ? n : 1
 }

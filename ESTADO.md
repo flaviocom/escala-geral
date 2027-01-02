@@ -8,11 +8,30 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 🧠 01/01/2027 — motor versão 3 e exceções por data (SOL-20261231-61 e SOL-20261231-62)
+
+O botão «Gerar escala» passou a usar o motor versão 3 do escala-porteiros: 24 versões, busca local por
+limiar, equilíbrio no ano inteiro, rodízio por dia da semana lido do publicado, todas as sequências no
+mesmo dia contadas e o juiz da aba Conferir na escolha. A aba Malha ganhou as exceções por data
+(cancelar, mover, dia extra). A documentação do motor tem um bloco gerado pelo próprio motor e
+conferido no CI. Tudo em [`docs/produto/MOTOR_V3.md`](docs/produto/MOTOR_V3.md); a pesquisa de
+campeões está em [`docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md`](docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md).
+
 ## 🧹 01/01/2027 — `.graphifyignore` publicado (SOL-20261231-70)
 
 O único commit local que nunca tinha subido (`.graphifyignore`, 09/09/2026) foi publicado por PR e
 a `main` local do FGOPC voltou a ser igual à `origin/main`. Antes/depois, motivo e método:
 [`docs/produto/REGISTRO_DE_CORRECOES.md`](docs/produto/REGISTRO_DE_CORRECOES.md).
+
+## 🧭 01/01/2027, noite — pesquisa dos campeões pronta; motor v3 começa (SOL-20261231-62 / -61)
+
+A pesquisa externa dos campeões de software de escalas (Brasil e mundo) está auditada em
+[`docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md`](docs/superpowers/specs/PESQUISA_2027-01-01-campeoes-de-escalas.md).
+Ela entra na `main` **junto com o primeiro PR de código que orienta**: a entrega 2 (motor v3,
+auditoria estatística, trava da documentação, rodízio por dia da semana, exceções por data e editor
+da malha), neste ramo `claude/motor-v3-0101`. Fonte a portar: `escala-porteiros` PRs #21, #22 e #25
+(`src/dominio/fatos-do-motor.ts`, `scripts/atualizar-doc-motor.mjs`). Já feito hoje: PR #4
+(`.graphifyignore`) e PR #5 (ajustes da prova: rótulo, ícone, sessão da demonstração, botões).
 
 ## 📤 31/12/2026, noite — envio real e cadastro liberados (SOL-20261231-64, DEC-20261231-08)
 

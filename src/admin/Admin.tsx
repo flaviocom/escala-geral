@@ -23,12 +23,12 @@ import { ROTULO_TURNO } from '../dominio/tipos'
 import { idDoNome } from '../utils/nomes'
 import { normalizarTelefone, formatarTelefone } from '../utils/telefone'
 import { construirGrade, diaTemCulto } from '../dominio/malha'
-import { gerarVariasVersoes } from '../dominio/gerador'
+import { gerarVariasVersoes, VERSOES_PADRAO } from '../dominio/gerador'
 import { distribuir } from '../dominio/estatisticas'
 import { validar, resumir } from '../dominio/validacao'
 import { CATALOGO, menorIntervalo } from '../dominio/regras'
 import { conferirPorFora } from '../dominio/conferencia-independente'
-import { conferirBuracoNaEscala, conferirPassadoPreservado, conferirReversao, cotaMensalJaPublicada, montarBlocosParaPublicar, publicacaoImpedida, travaDeDataRetroativa } from '../dominio/blocos'
+import { conferirBuracoNaEscala, conferirPassadoPreservado, conferirReversao, cotaMensalJaPublicada, montarBlocosParaPublicar, publicacaoImpedida, travaDeDataRetroativa, historicoPublicadoAntes, proximaEscalaPublicada, cotaMensalPublicadaDepois, companhiaPublicadaAntes } from '../dominio/blocos'
 import { diaDaSemana, diferencaEmDias, ehDataValida, formatarBR, sugerirFim, hojeSaoPaulo, NOMES_DIA, NOMES_DIA_CURTO, ROTULO_MES, somarDias } from '../dominio/datas'
 import { AbaAjustar } from './AbaAjustar'
 import { AbaMalha } from './AbaMalha'
@@ -1771,15 +1771,40 @@ const AbaGerar: React.FC<{
        * que a pesquisa recomendou foi RECUSADO: seria complexidade comprada sem dor.
        *
        * A semente muda a cada clique em "gerar outra combinação", e fica gravada no bloco.
+       *
+       * 🔴 MOTOR VERSÃO 3 (SOL-20261231-61, portado de escala-porteiros #21/#22): 24 versões, busca
+       * local por limiar na melhor, companhia com peso, rodízio por dia da semana lido do histórico
+       * publicado, e a escolhida tem de passar no MESMO juiz da aba Conferir. Medido nos dados de
+       * demonstração: o ano inteiro em ~5 s (01/01/2027).
        */
+      const anterior = fronteiraEm(deAgora)
+      const historicoAnterior = historicoPublicadoAntes(dados.blocos, deAgora)
+      const proximaEscalaPosterior = proximaEscalaPublicada(dados.blocos, ate)
       const escolha = gerarVariasVersoes(
         {
           inicio: deAgora, fim: ate, grade, pessoas, elenco, malha: config.malhaPadrao,
-          ultimaEscalaAnterior: fronteiraEm(deAgora),
-          // A cota do mês também atravessa a fronteira — ver `cotaMensalJaPublicada`.
+          ultimaEscalaAnterior: anterior,
+          // O histórico real antes do início: o rodízio por dia da semana não zera na virada do período.
+          historicoAnterior,
+          pisoMinimo: config.pisoMinimo,
+          // A cota do mês também atravessa a fronteira — ver `cotaMensalJaPublicada`: o que vem antes
+          // do início E o que continua publicado depois do fim.
           escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, deAgora),
+          escalasPorMesPosterior: cotaMensalPublicadaDepois(dados.blocos, ate),
+          // Período que termina antes do publicado encosta no que continua no ar: o piso vale lá também.
+          proximaEscalaPosterior,
+          // A companhia real do último trimestre: a dupla do fim do período anterior não abre o novo junta.
+          companhiaAnterior: companhiaPublicadaAntes(dados.blocos, deAgora),
         },
-        8, 3, semente, recusada,
+        VERSOES_PADRAO, 3, semente, recusada,
+        {
+          // O juiz das regras duras é a MESMA validação da aba Conferir — a escolhida tem de passar nela.
+          aprovar: (b) => validar({
+            bloco: b, pessoas, config, ultimaEscalaAnterior: anterior, historicoAnterior,
+            escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, deAgora, ate),
+            proximaEscalaPosterior,
+          }).aprovada,
+        },
       )
       const r = escolha.melhor
       const validas = escolha.versoes.filter((v) => v.resultado.ok).length
@@ -1848,7 +1873,10 @@ const AbaGerar: React.FC<{
       blocoNovo
         ? validar({
             bloco: blocoNovo, pessoas, ultimaEscalaAnterior: fronteira, config,
-            escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, blocoNovo.inicio),
+            // O mesmo juiz do botão Gerar (motor versão 3): histórico antes do início e fronteira da frente.
+            historicoAnterior: historicoPublicadoAntes(dados.blocos, blocoNovo.inicio),
+            escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, blocoNovo.inicio, blocoNovo.fim),
+            proximaEscalaPosterior: proximaEscalaPublicada(dados.blocos, blocoNovo.fim),
           })
         : null,
     [blocoNovo, pessoas, fronteira, config, dados.blocos],
@@ -2814,7 +2842,9 @@ const AbaPublicar: React.FC<{
     }
     return validar({
       bloco: blocoNovo, pessoas, ultimaEscalaAnterior: f, config,
-      escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, blocoNovo.inicio),
+      historicoAnterior: historicoPublicadoAntes(dados.blocos, blocoNovo.inicio),
+      escalasPorMesAnterior: cotaMensalJaPublicada(dados.blocos, blocoNovo.inicio, blocoNovo.fim),
+      proximaEscalaPosterior: proximaEscalaPublicada(dados.blocos, blocoNovo.fim),
     })
   }, [blocoNovo, dados.blocos, pessoas, config])
 
