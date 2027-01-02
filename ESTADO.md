@@ -8,6 +8,15 @@
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
 > decidido/pendências, os dois repositórios): [`escala-porteiros/docs/handoff/HANDOFF_2026-08-20.md`](https://github.com/flaviocom/escala-porteiros/blob/main/docs/handoff/HANDOFF_2026-08-20.md)
 
+## 🔐 01/01/2027, 22h — contador diário, link de opt-out opaco e captura do motor v3 (SOL-20261231-75, -76 e SOL-20270101-93)
+
+O limite diário passou a ler um contador pequeno (`contagem-diaria.json`) em vez de reler todo o
+`saida.jsonl` a cada envio. O link "não quero receber" não leva mais o telefone em base64: agora é um
+identificador opaco, e os links antigos já enviados continuam funcionando. A tela do motor v3 (Malha
+com exceções por data e a aba Conferir) foi capturada no Chrome real. Antes, depois e motivo:
+[`docs/produto/REGISTRO_DE_CORRECOES.md`](docs/produto/REGISTRO_DE_CORRECOES.md) · capturas:
+[`docs/evidencias/2027-01-01-motor-v3/`](docs/evidencias/2027-01-01-motor-v3/LEIAME.md).
+
 ## 🧠 01/01/2027 — motor versão 3 e exceções por data (SOL-20261231-61 e SOL-20261231-62)
 
 O botão «Gerar escala» passou a usar o motor versão 3 do escala-porteiros: 24 versões, busca local por

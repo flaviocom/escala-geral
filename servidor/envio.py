@@ -23,6 +23,7 @@ devolvido pelo WhatsApp). O cliente Evolution e os utilitários de telefone vêm
 scripts/vps/avisos_whatsapp.py (origin/main 5b19a0c), sem mudança de comportamento.
 """
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -38,6 +39,38 @@ from datetime import datetime, timezone
 RETENTAVEIS = {429, 503}    # recusados ANTES de processar — seguro repetir
 AMBIGUOS = {500, 502, 504}  # pode ter sido aceito antes do erro — nunca repetir
 _TRAVA_ARQUIVO = threading.RLock()  # reentrante: `NaoReceber.marcar` lê a chave segurando a trava
+
+
+@contextlib.contextmanager
+def _trava_entre_processos(caminho):
+    """Servidor e agendador (cron) são processos diferentes e mexem nos mesmos arquivos pequenos."""
+    with _TRAVA_ARQUIVO:
+        os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+        with open(caminho + ".lock", "a") as f:
+            try:
+                import fcntl  # só existe no Linux (VPS); no Windows basta a trava da thread
+                fcntl.flock(f, fcntl.LOCK_EX)
+            except ImportError:
+                pass
+            yield
+
+
+def _ler_json(caminho):
+    if not os.path.exists(caminho):
+        return {}
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except ValueError:
+        return {}  # arquivo cortado: o chamador decide (o contador volta a semear do histórico)
+
+
+def _gravar_json(caminho, dado):
+    os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+    tmp = f"{caminho}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(dado, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, caminho)
 
 
 class Recusado(Exception):
@@ -203,38 +236,52 @@ def _segredo(raiz):
 class NaoReceber:
     """Lista de quem pediu para não receber (opt-out), por telefone, valendo para todas as organizações.
 
-    O link vai no rodapé de cada mensagem a uma pessoa. O token carrega o telefone e uma assinatura
-    HMAC; sem a chave do servidor ninguém fabrica o link de outra pessoa. Voltar a receber é o mesmo
-    link. O arquivo guarda só o hash do telefone."""
+    O link vai no rodapé de cada mensagem a uma pessoa. Desde a SOL-20261231-76 (01/01/2027) o link
+    é um IDENTIFICADOR OPACO de 22 caracteres (HMAC do telefone com a chave do servidor, 128 bits): a
+    URL não carrega mais o telefone, que antes ia em base64 e ficava nos logs do Traefik. O mapa
+    `links-receber.json` liga o identificador ao hash do telefone e aos 4 últimos dígitos (para a
+    página mostrar `****-1234`); o telefone inteiro não é gravado em lugar nenhum.
+
+    Compatibilidade: os links antigos (`<telefone em base64>.<assinatura HMAC>`), já enviados, seguem
+    valendo — `resolver` confere a assinatura e aceita. Voltar a receber é o mesmo link."""
 
     def __init__(self, raiz):
         self.raiz = raiz
         self.arquivo = os.path.join(raiz, "nao-receber.json")
+        self.arquivo_links = os.path.join(raiz, "links-receber.json")
+        self._links_gravados = set()  # evita reler o mapa a cada envio ao mesmo número
 
     def _hash(self, tel):
         # HMAC com a chave do servidor: o arquivo sozinho não permite descobrir os telefones por força bruta.
         return hmac.new(_segredo(self.raiz), f"nao-receber:{normalizar_telefone(tel)}".encode(), hashlib.sha256).hexdigest()
 
     def _ler(self):
-        if not os.path.exists(self.arquivo):
-            return {}
-        with open(self.arquivo, encoding="utf-8") as f:
-            return json.load(f) or {}
+        return _ler_json(self.arquivo)
 
     def _gravar(self, dado):
-        os.makedirs(self.raiz, exist_ok=True)
-        tmp = self.arquivo + ".tmp"
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(dado, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.arquivo)
+        _gravar_json(self.arquivo, dado)
 
     def token(self, tel):
+        """Identificador opaco e estável do link (o mesmo número recebe sempre o mesmo)."""
+        d = normalizar_telefone(tel)
+        mac = hmac.new(_segredo(self.raiz), f"link-receber:{d}".encode(), hashlib.sha256).digest()
+        ident = base64.urlsafe_b64encode(mac[:16]).decode().rstrip("=")
+        if ident not in self._links_gravados:
+            with _trava_entre_processos(self.arquivo_links):
+                mapa = _ler_json(self.arquivo_links)
+                if ident not in mapa:
+                    mapa[ident] = {"h": self._hash(d), "fim": d[-4:], "desde": agora_utc()}
+                    _gravar_json(self.arquivo_links, mapa)
+            self._links_gravados.add(ident)
+        return ident
+
+    def token_legado(self, tel):
+        """Formato antigo (telefone em base64 + assinatura). Não é mais enviado; existe para provar a compatibilidade."""
         d = normalizar_telefone(tel)
         corpo = base64.urlsafe_b64encode(d.encode()).decode().rstrip("=")
-        assinatura = hmac.new(_segredo(self.raiz), d.encode(), hashlib.sha256).hexdigest()[:20]
-        return f"{corpo}.{assinatura}"
+        return f"{corpo}.{hmac.new(_segredo(self.raiz), d.encode(), hashlib.sha256).hexdigest()[:20]}"
 
-    def telefone_do_token(self, token):
+    def _telefone_legado(self, token):
         try:
             corpo, assinatura = str(token or "").split(".", 1)
             d = base64.urlsafe_b64decode(corpo + "=" * (-len(corpo) % 4)).decode()
@@ -243,17 +290,39 @@ class NaoReceber:
         esperado = hmac.new(_segredo(self.raiz), d.encode(), hashlib.sha256).hexdigest()[:20]
         return d if normalizar_telefone(d) and hmac.compare_digest(esperado, assinatura) else ""
 
+    def resolver(self, token):
+        """Token do link → {"h": hash do telefone, "fim": 4 últimos dígitos} ou None (link inválido)."""
+        t = str(token or "")
+        if "." in t:
+            tel = normalizar_telefone(self._telefone_legado(t))
+            return {"h": self._hash(tel), "fim": tel[-4:]} if tel else None
+        alvo = _ler_json(self.arquivo_links).get(t)
+        return alvo if isinstance(alvo, dict) and alvo.get("h") else None
+
     def bloqueado(self, tel):
         return bool(tel) and self._hash(tel) in self._ler()
 
-    def marcar(self, tel, sair):
-        with _TRAVA_ARQUIVO:
+    def bloqueado_link(self, token):
+        alvo = self.resolver(token)
+        return bool(alvo) and alvo["h"] in self._ler()
+
+    def _marcar_hash(self, h, sair):
+        with _trava_entre_processos(self.arquivo):
             dado = self._ler()
             if sair:
-                dado[self._hash(tel)] = {"desde": agora_utc()}
+                dado[h] = {"desde": agora_utc()}
             else:
-                dado.pop(self._hash(tel), None)
+                dado.pop(h, None)
             self._gravar(dado)
+
+    def marcar(self, tel, sair):
+        self._marcar_hash(self._hash(tel), sair)
+
+    def marcar_link(self, token, sair):
+        alvo = self.resolver(token)
+        if not alvo:
+            raise Recusado("link inválido")
+        self._marcar_hash(alvo["h"], sair)
 
 
 class Saida:
@@ -274,6 +343,7 @@ class Saida:
         self.link_base = (self.ambiente.get("ESCALA_GERAL_ORIGEM") or "").rstrip("/")
         self.autorizador = autorizador
         self.nao_receber = NaoReceber(self.raiz)
+        self.contador = os.path.join(self.raiz, "contagem-diaria.json")
         self._fabrica = cliente_fabrica or self._cliente_evolution
         self._cliente = None
 
@@ -305,17 +375,50 @@ class Saida:
             return ""
         return f"\n\n—\nNão quer mais receber estas mensagens? {self.link_nao_receber(destino)}"
 
-    def usadas_hoje(self, org_id, fuso=None, agora=None):
-        dia = hora_local(fuso, agora).date().isoformat()
+    def _contar_no_historico(self, org_id, fuso, dia):
+        """Leitura do saida.jsonl inteiro — só para semear o contador (uma vez por organização) ou dia passado."""
         total = 0
         for r in self.ler(lambda r: r.get("org") == org_id and r.get("estado") in ESTADOS_QUE_CONTAM, limite=None):
             try:
                 quando = datetime.fromisoformat(r["em"])
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, TypeError):
                 continue
             if hora_local(fuso, quando).date().isoformat() == dia:
                 total += 1
         return total
+
+    def usadas_hoje(self, org_id, fuso=None, agora=None):
+        """Mensagens que contam no limite diário (SOL-20261231-75). Lê `contagem-diaria.json`
+        ({org: {"dia", "n"}}, um item por organização) em vez de reler todo o saida.jsonl a cada envio."""
+        dia = hora_local(fuso, agora).date().isoformat()
+        with _trava_entre_processos(self.contador):
+            contagem = _ler_json(self.contador)
+            atual = contagem.get(org_id)
+            if isinstance(atual, dict) and atual.get("dia") == dia:
+                return int(atual.get("n") or 0)
+            if isinstance(atual, dict) and str(atual.get("dia") or "") > dia:
+                return self._contar_no_historico(org_id, fuso, dia)  # pergunta sobre dia passado: raro
+            if isinstance(atual, dict):
+                return 0  # dia novo: começa do zero sem ler nada
+            n = self._contar_no_historico(org_id, fuso, dia)  # organização ainda sem contador: semeia uma vez
+            contagem[org_id] = {"dia": dia, "n": n}
+            _gravar_json(self.contador, contagem)
+            return n
+
+    def _somar_no_dia(self, org_id, fuso, em):
+        dia = hora_local(fuso, datetime.fromisoformat(em)).date().isoformat()
+        with _trava_entre_processos(self.contador):
+            contagem = _ler_json(self.contador)
+            atual = contagem.get(org_id)
+            if not isinstance(atual, dict):
+                contagem[org_id] = {"dia": dia, "n": self._contar_no_historico(org_id, fuso, dia)}  # já inclui este
+            elif atual.get("dia") == dia:
+                contagem[org_id] = {"dia": dia, "n": int(atual.get("n") or 0) + 1}
+            elif str(atual.get("dia") or "") < dia:
+                contagem[org_id] = {"dia": dia, "n": 1}
+            else:
+                return  # registro de um dia que já passou: não mexe na conta de hoje
+            _gravar_json(self.contador, contagem)
 
     def enviar(self, org_id, tipo, destino, texto, demo=False, imagem_b64=None, escala_id=None, chave=None,
                texto_registro=None, fuso=None, agora=None):
@@ -353,8 +456,11 @@ class Saida:
         except Recusado as e:
             return self._anotar({**base, "estado": "falhou", "motivo": str(e)})
         estado = {"enviado": "enviado", "incerto": "incerto"}.get(r.get("resultado"), "falhou")
-        return self._anotar({**base, "estado": estado, "http": r.get("http"), "id": r.get("id"),
-                             "motivo": r.get("erro")})
+        registro = self._anotar({**base, "estado": estado, "http": r.get("http"), "id": r.get("id"),
+                                 "motivo": r.get("erro")})
+        if estado in ESTADOS_QUE_CONTAM and org_id != "acesso":
+            self._somar_no_dia(org_id, fuso, em)
+        return registro
 
     def ler(self, filtro=None, limite=200):
         if not os.path.exists(self.arquivo):

@@ -191,14 +191,74 @@ class TestEnvioPeloCadastro(Base):
         self.assertIn("limite diário", s.ler()[-1]["motivo"])
         self.assertEqual(s.enviar("acesso", "codigo", "5511922220001", "c")["estado"], "enviado")  # código não conta
 
+    def test_limite_diario_nao_rele_o_historico(self):
+        """SOL-20261231-75: depois da primeira conta, o limite vem de um contador pequeno, não do saida.jsonl."""
+        oid, _ = self.org_com_escala()
+        s = self.real(ESCALA_GERAL_LIMITE_DIARIO="2")
+        self.assertEqual(s.enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)["estado"], "enviado")
+
+        def proibido(*_a, **_k):
+            raise AssertionError("o limite diário releu o saida.jsonl inteiro")
+        s.ler = proibido
+        estados = [s.enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)["estado"] for _ in range(2)]
+        self.assertEqual(estados, ["enviado", "bloqueado"])
+        contador = arm.ler_json(os.path.join(self.dir, "contagem-diaria.json"), {})
+        self.assertEqual(contador[oid], {"dia": "2027-01-04", "n": 2})
+        # outro processo (agendador) vê a mesma conta; o dia seguinte começa do zero
+        outro = self.real(ESCALA_GERAL_LIMITE_DIARIO="2")
+        outro.ler = proibido
+        self.assertEqual(outro.usadas_hoje(oid, agora=self.DIA), 2)
+        amanha = utc(2027, 1, 5, 10, 0)
+        self.assertEqual(outro.usadas_hoje(oid, agora=amanha), 0)
+        self.assertEqual(outro.enviar(oid, "teste", "5511922220001", "oi", agora=amanha)["estado"], "enviado")
+        self.assertEqual(arm.ler_json(os.path.join(self.dir, "contagem-diaria.json"), {})[oid], {"dia": "2027-01-05", "n": 1})
+
+    def test_limite_diario_semeia_do_historico_antigo_uma_vez(self):
+        """Servidor que já tinha envios hoje antes do contador existir não ganha limite novo no meio do dia."""
+        oid, _ = self.org_com_escala()
+        with open(os.path.join(self.dir, "saida.jsonl"), "w", encoding="utf-8") as f:
+            for estado in ("enviado", "incerto", "falhou"):
+                f.write(json.dumps({"em": "2027-01-04T12:00:00+00:00", "org": oid, "estado": estado}) + "\n")
+            f.write(json.dumps({"em": "2027-01-03T12:00:00+00:00", "org": oid, "estado": "enviado"}) + "\n")
+        s = self.real(ESCALA_GERAL_LIMITE_DIARIO="3")
+        self.assertEqual(s.usadas_hoje(oid, agora=self.DIA), 2)  # enviado + incerto de hoje
+        self.assertEqual(s.enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)["estado"], "enviado")
+        self.assertEqual(s.enviar(oid, "teste", "5511922220001", "oi", agora=self.DIA)["estado"], "bloqueado")
+
+    def test_link_nao_receber_e_opaco(self):
+        """SOL-20261231-76: a URL não carrega o telefone (nem em base64) — fica só um identificador aleatório."""
+        oid, _ = self.org_com_escala()
+        s = self.real()
+        s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)
+        link = self.falso.enviados[0][2].rsplit("/api/receber/", 1)[1].strip()
+        self.assertRegex(link, r"^[A-Za-z0-9_-]{22}$")
+        self.assertNotIn(base64.urlsafe_b64encode(b"5511922220001").decode().rstrip("="), link)
+        self.assertNotIn("0001", link)
+        self.assertEqual(link, s.nao_receber.token("5511922220001"))  # o mesmo número recebe sempre o mesmo link
+        self.assertNotEqual(link, s.nao_receber.token("5511922220002"))
+        with open(os.path.join(self.dir, "links-receber.json"), encoding="utf-8") as f:
+            self.assertNotIn("5511922220001", f.read())  # o mapa guarda só hash e final do número
+        self.assertEqual(s.nao_receber.resolver(link)["fim"], "0001")
+        self.assertIsNone(s.nao_receber.resolver("A" * 22))
+
+    def test_link_antigo_em_base64_continua_valendo(self):
+        s = self.real()
+        antigo = s.nao_receber.token_legado("5511922220001")
+        self.assertIn(".", antigo)
+        self.assertEqual(s.nao_receber.resolver(antigo)["fim"], "0001")
+        s.nao_receber.marcar_link(antigo, sair=True)
+        self.assertTrue(s.nao_receber.bloqueado("5511922220001"))
+        self.assertTrue(s.nao_receber.bloqueado_link(s.nao_receber.token("5511922220001")))
+        self.assertIsNone(s.nao_receber.resolver(antigo[:-1] + ("0" if antigo[-1] != "0" else "1")))
+
     def test_nao_quero_receber_e_voltar(self):
         oid, _ = self.org_com_escala()
         s = self.real()
         r = s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)
         self.assertIn("/api/receber/", self.falso.enviados[0][2])
         token = s.nao_receber.token("5511922220001")
-        self.assertEqual(s.nao_receber.telefone_do_token(token), "5511922220001")
-        self.assertEqual(s.nao_receber.telefone_do_token(token[:-1] + ("0" if token[-1] != "0" else "1")), "")
+        self.assertEqual(s.nao_receber.resolver(token)["fim"], "0001")
+        self.assertIsNone(s.nao_receber.resolver(token[:-1] + ("0" if token[-1] != "0" else "1")))
         s.nao_receber.marcar("5511922220001", sair=True)
         r = s.enviar(oid, "turno", "5511922220001", "oi", agora=self.DIA)
         self.assertEqual((r["estado"], r["motivo"]), ("bloqueado", "a pessoa pediu para não receber"))
@@ -687,6 +747,15 @@ class TestHTTP(Base):
         self.assertFalse(self.app.saida.nao_receber.bloqueado("5531988887777"))
         falso = token[:-1] + ("0" if token[-1] != "0" else "1")
         self.assertEqual(self.pedir("GET", f"/api/receber/{falso}")[0], 404)
+
+    def test_pagina_com_link_antigo_em_base64(self):
+        """Links já enviados antes da SOL-20261231-76 seguem abrindo e gravando a preferência."""
+        antigo = self.app.saida.nao_receber.token_legado("5531988887777")
+        st, html, _ = self.pedir("GET", f"/api/receber/{antigo}")
+        self.assertEqual(st, 200)
+        self.assertIn("****-7777", html.decode())
+        self.assertEqual(self.pedir("POST", f"/api/receber/{antigo}", {"acao": "sair"})[1], {"ok": True, "recebe": False})
+        self.assertTrue(self.app.saida.nao_receber.bloqueado("5531988887777"))
 
     def test_codigo_errado_401(self):
         self.pedir("POST", "/api/auth/codigo", {"telefone": DONO})
