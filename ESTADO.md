@@ -2,7 +2,7 @@
 
 > **Onde o projeto está agora.** Documento vivo: sobrescrito, não acumulado.
 >
-> **Última atualização:** 02/09/2026 · **Fuso:** America/São_Paulo
+> **Última atualização:** 01/01/2027 · **Fuso:** America/São_Paulo
 >
 > **Roteador:** [`AGENTS.md`](AGENTS.md) · **Pendências:** [`BACKLOG.md`](BACKLOG.md)
 > **Registro completo do dia de nascimento** (feito/aprendido/ajustado/solicitado/não atendido/não
